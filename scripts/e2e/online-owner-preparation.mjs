@@ -21,14 +21,14 @@ export function ownerPreparationPlatform() {
       if (request.method !== "POST" || ![`${base}/sources`, `${base}/editing-session`, `${base}/editing-session/document-binding`].includes(route)) return false;
       assert.equal(actor.role, "OWNER");
       const chunks = []; let size = 0;
-      for await (const bytes of request) { size += bytes.length; assert(size <= 21 * 1024 * 1024); chunks.push(bytes); }
+      for await (const bytes of request) { size += bytes.length; assert(size <= 101 * 1024 * 1024); chunks.push(bytes); }
       const body = Buffer.concat(chunks);
       if (route === `${base}/sources`) {
         assert.equal(this.session.active, false); assert.equal(this.source, null);
         const form = await new Request("http://127.0.0.1/upload", { method: "POST", headers: request.headers, body }).formData();
         assert.deepEqual([...form.keys()].sort(), ["requestId", "source", "sourceSha256"]);
         const file = form.get("source"), bytes = Buffer.from(await file.arrayBuffer());
-        assert(bytes.length > 0 && bytes.length <= 20 * 1024 * 1024);
+        assert(bytes.length > 0 && bytes.length <= 100 * 1024 * 1024);
         assert.deepEqual(bytes, await readFile(process.env.DECKWISE_E2E_PPTX));
         assert.equal(form.get("sourceSha256"), hash(bytes)); assert.match(form.get("requestId"), /^[a-f0-9-]{36}$/u);
         this.source = { projectId, source: { revision: randomUUID(), sha256: hash(bytes) }, byteLength: bytes.length,

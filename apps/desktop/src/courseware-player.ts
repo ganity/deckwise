@@ -10,7 +10,7 @@ declare global {
       readPackage(): Promise<{ bytes?: Uint8Array; classroom?: unknown; buildId: string; locale: string }>;
       readAsset(id: string): Promise<Uint8Array>;
       readTeamSelection(): Promise<{ selection: unknown; expected: { buildId: string; snapshotId: string; packageSha256: string }; locale: string }>;
-      readTeamFile(path: string): Promise<Uint8Array>;
+      readTeamFile(path: string): Promise<Uint8Array | { verifiedUrl?: string }>;
     };
   }
 }
@@ -35,7 +35,15 @@ async function start() {
   if (new URLSearchParams(location.search).has("team")) {
     const selected = await window.deckwiseFixedPlayer.readTeamSelection();
     const build = await loadTeamFixedBuild(selected.selection, selected.expected,
-      (path) => window.deckwiseFixedPlayer.readTeamFile(path), abort.signal);
+      async (path) => {
+        const result = await window.deckwiseFixedPlayer.readTeamFile(path);
+        if (!(result instanceof Uint8Array)) throw new Error("Invalid courseware file response");
+        return result;
+      }, abort.signal, async (path) => {
+        const result = await window.deckwiseFixedPlayer.readTeamFile(path);
+        if (!result || result instanceof Uint8Array) throw new Error("Invalid courseware file response");
+        return result;
+      });
     const labels = selected.locale === "zh-CN" ? chinesePlayerLabels : englishPlayerLabels;
     document.documentElement.lang = selected.locale;
     document.title = labels.player;

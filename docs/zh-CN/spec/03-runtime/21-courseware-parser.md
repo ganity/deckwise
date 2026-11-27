@@ -48,10 +48,14 @@ cleanup are not implemented yet. Durable project teaching initialization is a se
 
 The child inherits no provider credentials or Node path injection. It receives
 only Electron's Node-mode switch and a locale. This is not an OS sandbox.
-The Linux local pilot now admits at most 50 MiB compressed PPTX input, 100
-slide parts/results, 256 MiB declared ZIP expansion and 256 MiB total worker
-output (IR, metadata, assets and report). One retained job and the 90-second
-worker deadline remain. The server import API keeps its original defaults.
+The Linux local worker admits up to 1 GiB of compressed PPTX input and 100
+slide parts/results. Inputs through 100 MiB use the buffered path with 256 MiB
+of declared ZIP expansion and total worker output (IR, metadata, assets and
+report). Larger inputs allow 2 GiB of declared expansion and output. The worker
+reads slide-referenced image assets from the source archive as needed and keeps
+them outside the in-memory parser package. The separate custom XML inspection
+limit still applies. One retained job and the 90-second worker deadline remain.
+The server import API keeps its original defaults.
 The trusted local worker checks ZIP expansion before parsing, reserves asset
 bytes before concurrent writes, rejects a latched asset budget failure even
 when a parser fallback caught it, and checks IR plus assets before writing.
@@ -68,9 +72,8 @@ actual child exit. Confirmed success proceeds to the normal output/report/peak
 checks; nonzero exit remains failure, and a still-running child retains the
 missing-RSS failure and is terminated/reaped. Malformed RSS, memory/output limits
 and cancellation do not use this exception. No blind worker retry is added.
-Symlink/non-regular/excessive output entries are rejected. The input copy and
-bounded logs are separate, so 256 MiB output is not a cap on the whole job's
-source-plus-output directory size. Host error messages forward only allowlisted
+Symlink/non-regular/excessive output entries are rejected. The output budget
+excludes the input copy and bounded logs. Host error messages forward only allowlisted
 limit codes with fixed text, never arbitrary worker stack traces or paths.
 
 These are local pilot guards, **not kernel-enforced hard quotas**. A child can

@@ -1,5 +1,8 @@
 export const COURSEWARE_CONTRACT_VERSION = "deckwise-courseware/1" as const;
 export const COURSEWARE_MAX_BYTES = 2 * 1024 * 1024;
+export const COURSEWARE_MAX_SOURCE_PPTX_BYTES = 100 * 1024 * 1024;
+export const COURSEWARE_MAX_TEAM_PPTX_BYTES = 1024 * 1024 * 1024;
+export const COURSEWARE_TEAM_UPLOAD_PART_BYTES = 16 * 1024 * 1024;
 
 export type CoursewareTaskType = "plain" | "scene" | "import";
 export type CoursewareSource = { revision: string; sha256: string };
@@ -69,6 +72,7 @@ export type CoursewareTeamProject = {
   groupId?: string;
   sharedPublished?: boolean;
   formalPublished?: boolean;
+  teachingReady?: boolean;
 };
 export type CoursewareTeamMember = { userId: number; role: "OWNER" | "EDITOR" | "VIEWER"; name?: string };
 export type CoursewareTeamMemberCandidate = { userId: number; name: string; departmentName: string | null };
@@ -85,6 +89,8 @@ export type CoursewareGroupRequest =
   | { action: "create"; name: string }
   | { action: "rename"; groupId: string; name: string }
   | { action: "members" | "leave" | "archive" | "activeProjects"; groupId: string }
+  | { action: "createInvitation" | "revokeInvitation"; groupId: string }
+  | { action: "previewInvitation" | "acceptInvitation"; link: string }
   | { action: "search"; groupId: string; query: string }
   | { action: "setMember"; groupId: string; userId: number; role: "ADMIN" | "MEMBER" }
   | { action: "removeMember" | "transfer"; groupId: string; userId: number }
@@ -98,6 +104,8 @@ export type CoursewareGroupResult<A extends CoursewareGroupRequest["action"]> =
   A extends "search" ? CoursewareTeamMemberCandidate[] :
   A extends "review" ? CoursewareGroupShareReview :
   A extends "activeProjects" ? string[] :
+  A extends "createInvitation" ? { link: string } :
+  A extends "previewInvitation" | "acceptInvitation" ? Pick<CoursewareGroup, "groupId" | "name"> :
   A extends "create" ? { groupId: string } : null;
 export type CoursewareTaskRef = {
   taskId: string;
@@ -206,12 +214,13 @@ export function isCoursewareBuildRef(value: unknown): value is CoursewareBuildRe
 }
 
 export function isCoursewareTeamProject(value: unknown): value is CoursewareTeamProject {
-  return fields(value, ["projectId", "ownerUserId", "role", "createdAt"], ["title", "groupId", "sharedPublished", "formalPublished"]) &&
+  return fields(value, ["projectId", "ownerUserId", "role", "createdAt"], ["title", "groupId", "sharedPublished", "formalPublished", "teachingReady"]) &&
     id(value.projectId) && typeof value.ownerUserId === "number" && Number.isSafeInteger(value.ownerUserId) && value.ownerUserId > 0 &&
     (value.title === undefined || (typeof value.title === "string" && value.title.length <= 120)) &&
     (value.groupId === undefined || id(value.groupId)) &&
     (value.sharedPublished === undefined || typeof value.sharedPublished === "boolean") &&
     (value.formalPublished === undefined || typeof value.formalPublished === "boolean") &&
+    (value.teachingReady === undefined || typeof value.teachingReady === "boolean") &&
     ["OWNER", "EDITOR", "VIEWER"].includes(String(value.role)) &&
     typeof value.createdAt === "string" && Number.isFinite(Date.parse(value.createdAt));
 }

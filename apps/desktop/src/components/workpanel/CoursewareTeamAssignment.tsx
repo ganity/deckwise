@@ -79,15 +79,17 @@ export function CoursewareTeamAssignment({ title, sessionId, projectId, group, d
       const id = projectId ?? local?.task?.teamProjectId;
       const current = projects.find(item => item.projectId === id);
       if (id && !current) throw new Error("当前账号无法访问此课件。");
-      if (current?.groupId) {
+      if (current?.groupId && (!sessionId || current.teachingReady !== false)) {
         setAssigned(availableGroups.find(item => item.groupId === current.groupId)?.name ?? "已归属团队");
         setOpen(false);
         return;
       }
       if (current && current.role !== "OWNER") throw new Error("只有课件所有者可以设置归属团队。");
       setProject(current);
-      setNeedsSync(Boolean(sessionId && !id));
-      setGroups(availableGroups.filter(item => !item.archived && (!group || item.groupId === group.groupId)));
+      setNeedsSync(Boolean(sessionId && (!id || current?.teachingReady === false)));
+      if (current?.groupId) setGroupId(current.groupId);
+      setGroups(availableGroups.filter(item => !item.archived && (!group || item.groupId === group.groupId) &&
+        (!current?.groupId || item.groupId === current.groupId)));
     });
   };
 
@@ -101,13 +103,14 @@ export function CoursewareTeamAssignment({ title, sessionId, projectId, group, d
   const selected = groups.find(item => item.groupId === groupId);
   const inspect = () => run(async check => {
     if (!selected) return;
+    if (project?.groupId === groupId) return;
     const result = await api.coursewareGroups({ action: "review", groupId, projectId: project?.projectId });
     check();
     setReview(result);
   });
 
   const confirm = () => run(async check => {
-    if (!selected || !review) return;
+    if (!selected || (!review && project?.groupId !== groupId)) return;
     let current = project;
     if (!current && sessionId) {
       // Reuse the same private project if the first sync or its response is interrupted.
@@ -119,7 +122,7 @@ export function CoursewareTeamAssignment({ title, sessionId, projectId, group, d
       setProject(current);
     }
     if (!current) return;
-    if (sessionId && needsSync) {
+    if (sessionId && needsSync && current.teachingReady !== true) {
       const preparation = await api.coursewareOnlinePrepareReview({
         sessionId, projectId: current.projectId, includeTeaching: true, requireTaskSource: true,
       });
@@ -132,10 +135,15 @@ export function CoursewareTeamAssignment({ title, sessionId, projectId, group, d
       check();
       setNeedsSync(false);
     }
-    await api.coursewareGroups({ action: "share", groupId, projectId: current.projectId, ...review, keepOutsideAccess: false });
+    if (review) await api.coursewareGroups({ action: "share", groupId, projectId: current.projectId, ...review, keepOutsideAccess: false });
     check();
+    if (sessionId) {
+      await api.coursewareTaskBindTeam(sessionId, current.projectId);
+      check();
+    }
     setAssigned(selected.name);
     setOpen(false);
+    useAppStore.setState(state => ({ coursewareTeamRevision: (state.coursewareTeamRevision ?? 0) + 1 }));
     onDone?.();
   });
 
@@ -143,7 +151,7 @@ export function CoursewareTeamAssignment({ title, sessionId, projectId, group, d
   if (!open) return <button type="button" className="btn btn-secondary" disabled={disabled} onClick={show}>归属团队</button>;
   return <div className="courseware-group-confirm" aria-label="设置课件归属团队">
     <label>归属团队{" "}
-      <select aria-label="选择团队" value={groupId} disabled={busy || Boolean(group)} onChange={event => {
+      <select aria-label="选择团队" value={groupId} disabled={busy || Boolean(group || project?.groupId)} onChange={event => {
         setGroupId(event.currentTarget.value);
         setReview(undefined);
       }}>
@@ -160,8 +168,8 @@ export function CoursewareTeamAssignment({ title, sessionId, projectId, group, d
     {busy && <p role="status">正在处理课件归属…</p>}
     {error && <p role="alert">{error}</p>}
     <div className="courseware-group-toolbar">
-      {!review ? <button type="button" className="btn btn-primary" disabled={disabled || busy || !selected} onClick={() => void inspect()}>核对访问范围</button> :
-        <button type="button" className="btn btn-primary" disabled={disabled || busy || !selected} onClick={() => void confirm()}>确认归属</button>}
+      {!review && project?.groupId !== groupId ? <button type="button" className="btn btn-primary" disabled={disabled || busy || !selected} onClick={() => void inspect()}>核对访问范围</button> :
+        <button type="button" className="btn btn-primary" disabled={disabled || busy || !selected} onClick={() => void confirm()}>{project?.groupId ? "同步整课" : "确认归属"}</button>}
       <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => { setOpen(false); setReview(undefined); }}>取消</button>
     </div>
   </div>;

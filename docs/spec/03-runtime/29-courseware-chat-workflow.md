@@ -1094,6 +1094,11 @@ brief. Review the saved story in the workspace, request changes in Chat, and
 choose **Confirm story and continue** when ready. **Use direct generation
 instead** returns to the original route before authoring starts.
 
+The creation dialog presents both methods as individually selectable cards.
+The preview opens on the story, with events in order and expandable setting and
+characters. The teaching-design tab follows the same event titles and order for
+objectives, activities and questions. Reference answers expand individually.
+
 The same Chat agent designs a complete structured teaching story from topic,
 audience, saved settings and supplied materials. It proposes objectives,
 characters, setting, ordered events, learning activities, assessment intentions

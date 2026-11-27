@@ -32,7 +32,8 @@ pub struct SavedProjectSeed {
     pub identity: Option<identity::SavedSourceIdentity>,
 }
 
-const MAX_INPUT_BYTES: u64 = 50 * 1024 * 1024;
+pub(crate) const MAX_INPUT_BYTES: u64 = 100 * 1024 * 1024;
+pub(crate) const MAX_PARSE_INPUT_BYTES: u64 = 1024 * 1024 * 1024;
 const MAX_PAGES: usize = 100;
 
 #[derive(Clone, Copy)]
@@ -46,7 +47,7 @@ struct WorkerLimits {
 const WORKER_LIMITS: WorkerLimits = WorkerLimits {
     timeout: Duration::from_secs(90),
     rss_bytes: 1024 * 1024 * 1024,
-    output_bytes: 256 * 1024 * 1024,
+    output_bytes: 2 * 1024 * 1024 * 1024,
 };
 
 #[derive(Deserialize)]
@@ -99,14 +100,14 @@ impl Parser {
             .map_err(|error| anyhow!(error))?;
         let metadata = std::fs::metadata(&input)?;
         if !metadata.is_file()
-            || metadata.len() > MAX_INPUT_BYTES
+            || metadata.len() > MAX_PARSE_INPUT_BYTES
             || !input
                 .extension()
                 .is_some_and(|ext| ext.eq_ignore_ascii_case("pptx"))
         {
             bail!("A regular PPTX file within the input limit is required");
         }
-        let source = open_source(workspace, &input)?;
+        let source = open_bounded_source(workspace, &input, MAX_PARSE_INPUT_BYTES)?;
         let id = uuid::Uuid::new_v4().to_string();
         let directory = data_dir.join("cache/courseware").join(&id);
         std::fs::create_dir_all(
@@ -210,7 +211,7 @@ impl Parser {
         {
             bail!("COURSEWARE_INVALID: an editor saved revision is required");
         }
-        let (output, _) = self.verified_candidate_source(id, workspace)?;
+        let (output, _, _) = self.verified_candidate_source(id, workspace)?;
         Ok(SavedProjectSeed {
             project_id: job
                 .portable_project
@@ -276,8 +277,8 @@ impl Parser {
         &self,
         id: &str,
         workspace: &Path,
-    ) -> Result<(source_candidates::ParsedOutput, Vec<u8>)> {
-        use sha2::{Digest, Sha256};
+    ) -> Result<(source_candidates::ParsedOutput, std::fs::File, u64)> {
+        use std::io::{Read, Seek};
         let job = self.get(id)?;
         if job.workspace != workspace.canonicalize()? {
             bail!("COURSEWARE_INVALID: parser belongs to another workspace");
@@ -289,14 +290,12 @@ impl Parser {
         let hash = status["summary"]["sourceSha256"]
             .as_str()
             .ok_or_else(|| anyhow!("COURSEWARE_INVALID: missing source hash"))?;
-        let source = open_source(&job.workspace, &job.input)?;
-        let mut file = std::io::Read::take(source.file, MAX_INPUT_BYTES + 1);
-        let mut bytes = Vec::new();
-        std::io::Read::read_to_end(&mut file, &mut bytes)?;
-        let actual_hash = hex::encode(Sha256::digest(&bytes));
-        if bytes.len() as u64 > MAX_INPUT_BYTES || actual_hash != hash {
+        let mut file = open_bounded_source(&job.workspace, &job.input, MAX_PARSE_INPUT_BYTES)?.file;
+        let (actual_hash, size) = source_candidates::hash_source((&mut file).take(MAX_PARSE_INPUT_BYTES + 1))?;
+        if size > MAX_PARSE_INPUT_BYTES || actual_hash != hash {
             bail!("COURSEWARE_CONFLICT: saved revision changed after parsing");
         }
+        file.rewind()?;
         let pages = status["summary"]["pages"]
             .as_u64()
             .filter(|n| *n > 0 && *n <= MAX_PAGES as u64)
@@ -318,7 +317,8 @@ impl Parser {
                 pages: pages as usize,
                 identity: identity.map(|identity| identity.value().clone()),
             },
-            bytes,
+            file,
+            size,
         ))
     }
 
@@ -385,6 +385,10 @@ fn configured_file(key: &str) -> Result<PathBuf> {
 }
 
 fn open_source(workspace: &Path, input: &Path) -> Result<Source> {
+    open_bounded_source(workspace, input, MAX_INPUT_BYTES)
+}
+
+fn open_bounded_source(workspace: &Path, input: &Path, limit: u64) -> Result<Source> {
     let mut options = std::fs::OpenOptions::new();
     options.read(true);
     #[cfg(target_os = "linux")]
@@ -394,7 +398,7 @@ fn open_source(workspace: &Path, input: &Path) -> Result<Source> {
     }
     let file = options.open(input)?;
     let metadata = file.metadata()?;
-    if !metadata.is_file() || metadata.len() > MAX_INPUT_BYTES {
+    if !metadata.is_file() || metadata.len() > limit {
         bail!("Invalid PPTX source");
     }
     #[cfg(target_os = "linux")]
@@ -436,13 +440,13 @@ async fn run_worker(
     let input_directory = directory.join("source");
     tokio::fs::create_dir(&input_directory).await?;
     let input = input_directory.join(source.name);
-    let mut source = tokio::fs::File::from_std(source.file).take(MAX_INPUT_BYTES + 1);
+    let mut source = tokio::fs::File::from_std(source.file).take(MAX_PARSE_INPUT_BYTES + 1);
     let mut snapshot = tokio::fs::File::create(&input).await?;
     let copied = tokio::select! {
         _ = cancel.changed() => { bail!("PPTX parsing canceled"); }
         result = tokio::io::copy(&mut source, &mut snapshot) => result?,
     };
-    if copied > MAX_INPUT_BYTES {
+    if copied > MAX_PARSE_INPUT_BYTES {
         bail!("PPTX source grew beyond the input limit");
     }
     drop(snapshot);

@@ -1,3 +1,4 @@
+import type { CoursewareGroup, CoursewareTeamProject } from "@pi-desktop/shared";
 import {
   useCallback,
   useEffect,
@@ -202,6 +203,13 @@ export function Sidebar({
   onWidthCommit,
   className,
   onAnimationEnd,
+  teamDirectory,
+  teamLoadError,
+  selectedTeamProjectId,
+  onRefreshTeams,
+  onOpenTeamProject,
+  onManageTeams,
+  onOpenLocal,
 }: {
   onToggleSidebar: () => void;
   sidebarToggleShortcut: string;
@@ -210,8 +218,16 @@ export function Sidebar({
   onWidthCommit: (width: number) => void;
   className?: string;
   onAnimationEnd?: ReactAnimationEventHandler<HTMLElement>;
+  teamDirectory?: { groups: CoursewareGroup[]; projects: CoursewareTeamProject[] };
+  teamLoadError: boolean;
+  selectedTeamProjectId?: string;
+  onRefreshTeams(): void;
+  onOpenTeamProject(project: CoursewareTeamProject): void;
+  onManageTeams(groupId?: string): void;
+  onOpenLocal(): void;
 }) {
   const { t } = useTranslation();
+  const [collapsedTeams, setCollapsedTeams] = useState<string[]>([]);
   const sessions = useAppStore((s) => s.sessions);
   const activeSessionId = useAppStore((s) => s.activeSessionId);
   const selectingSessionId = useAppStore((s) => s.selectingSessionId);
@@ -994,6 +1010,7 @@ export function Sidebar({
   const selectProjectSession = async (session: SessionSummary): Promise<boolean> => {
     try {
       await selectSession(session.id);
+      onOpenLocal();
       focusComposer();
       return true;
     } catch (error) {
@@ -1005,6 +1022,7 @@ export function Sidebar({
   const selectTemporarySession = async (sessionId: string) => {
     try {
       await selectSession(sessionId);
+      onOpenLocal();
       focusComposer();
     } catch (error) {
       reportError(error);
@@ -1491,7 +1509,7 @@ export function Sidebar({
       ? projectEntriesByPath.get(normalizedProjectPath)?.name
         ?? projectName(normalizedProjectPath, projectMetaFor(normalizedProjectPath, projectMeta).name)
       : t("nav.hoverCardTemporarySpace");
-    const active = page === "chat" && selectedSessionId === session.id;
+    const active = !selectedTeamProjectId && page === "chat" && selectedSessionId === session.id;
     const archived = sessionArchived(session, meta);
     const running = Boolean(runningSessions[session.id]);
     const hasPendingPermission = (pendingPermissions[session.id]?.length ?? 0) > 0;
@@ -2081,7 +2099,7 @@ export function Sidebar({
           data-nav="home"
           tooltip={t("nav.home")}
           ariaLabel={t("nav.home")}
-          onClick={() => setPage("chat")}
+          onClick={() => { onOpenLocal(); setPage("chat"); }}
         >
           <BrandLogo size={20} />
           <span>{t("app.shellName")}</span>
@@ -2106,6 +2124,47 @@ export function Sidebar({
       </div>
 
       <div className="sidebar-body no-drag">
+        <section className="sidebar-team-directory" aria-label={t("panel.teamDirectory.title")}>
+          <div className="sidebar-list-toolbar">
+            <span className="sidebar-list-label">{t("panel.teamDirectory.title")}</span>
+            <button type="button" className="sidebar-team-manage" onClick={() => onManageTeams()}>
+              {t("panel.teamDirectory.manage")}
+            </button>
+          </div>
+          {teamLoadError && <button type="button" className="sidebar-team-manage" onClick={onRefreshTeams}>
+            {t("panel.teamDirectory.retry")}
+          </button>}
+          {teamDirectory && [...teamDirectory.groups.filter(group => !group.archived),
+            ...(teamDirectory.projects.some(project => !project.groupId && project.role !== "OWNER")
+              ? [{ groupId: "", name: t("panel.teamDirectory.shared") }] : [])].map(group => {
+            const expanded = !collapsedTeams.includes(group.groupId);
+            const projects = teamDirectory.projects.filter(project => group.groupId
+              ? project.groupId === group.groupId : !project.groupId && project.role !== "OWNER");
+            return <section key={group.groupId} className="sidebar-session-group">
+              <div className="sidebar-session-group-header">
+                <button type="button" className="sidebar-session-group-title" aria-expanded={expanded}
+                  onClick={() => setCollapsedTeams(previous => expanded
+                    ? [...previous, group.groupId] : previous.filter(id => id !== group.groupId))}>
+                  <IconFolder size={13} /><span>{group.name}</span>
+                </button>
+                {group.groupId && <button type="button" className="sidebar-team-manage"
+                  aria-label={t("panel.teamDirectory.membersOf", { name: group.name })}
+                  onClick={() => onManageTeams(group.groupId)}>{t("panel.teamDirectory.members")}</button>}
+              </div>
+              {expanded && (projects.length ? projects.map(project => <div key={project.projectId}
+                className={`thread-item ${selectedTeamProjectId === project.projectId ? "active" : ""}`}>
+                <button type="button" className="thread-item-main" data-team-project={project.projectId}
+                  aria-current={selectedTeamProjectId === project.projectId ? "page" : undefined}
+                  onClick={() => onOpenTeamProject(project)}>
+                  <span className="thread-item-title">{project.title || t("panel.teamDirectory.untitled")}</span>
+                </button>
+              </div>) : <p className="sidebar-session-empty">{t("panel.teamDirectory.noCourseware")}</p>)}
+            </section>;
+          })}
+          {teamDirectory && !teamLoadError && !teamDirectory.groups.some(group => !group.archived) &&
+            !teamDirectory.projects.some(project => !project.groupId && project.role !== "OWNER") &&
+            <p className="sidebar-session-empty">{t("panel.teamDirectory.noTeams")}</p>}
+        </section>
 
         {pinnedSessions.length > 0 ? (
           <section

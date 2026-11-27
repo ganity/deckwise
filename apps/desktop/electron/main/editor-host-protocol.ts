@@ -1,4 +1,5 @@
 import { app, net, protocol, type Protocol } from "electron";
+import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { promises as fs, createReadStream } from "node:fs";
@@ -24,9 +25,21 @@ export function registerEditorHostScheme(): void {
 
 const installedProtocols = new WeakSet<object>();
 
+const stagedDocuments = new WeakMap<Protocol, Map<string, string>>();
+
+export function offerEditorDocument(target: Protocol, path: string): { url: string; revoke(): void } {
+  const documents = stagedDocuments.get(target);
+  if (!documents) throw new Error("Editor document protocol is unavailable");
+  const token = randomUUID();
+  documents.set(token, path);
+  return { url: `${EDITOR_HOST_SCHEME}://wiseoffice/__deckwise_document/${token}`, revoke: () => { documents.delete(token); } };
+}
+
 export function installEditorHostProtocol(target: Protocol = protocol): void {
   if (installedProtocols.has(target)) return;
   installedProtocols.add(target);
+  const documents = new Map<string, string>();
+  stagedDocuments.set(target, documents);
   const root = app.isPackaged
     ? join(process.resourcesPath, "editor-host")
     : join(app.getAppPath(), "resources", "editor-host");
@@ -35,6 +48,21 @@ export function installEditorHostProtocol(target: Protocol = protocol): void {
     : join(app.getAppPath(), "resources", "wiseoffice");
   target.handle(EDITOR_HOST_SCHEME, async (request) => {
     const url = new URL(request.url);
+    if (url.hostname === "wiseoffice" && url.pathname.startsWith("/__deckwise_document/")) {
+      const token = url.pathname.slice("/__deckwise_document/".length);
+      const path = request.method === "GET" && !url.search ? documents.get(token) : undefined;
+      if (!path) return new Response(null, { status: 404 });
+      documents.delete(token);
+      try {
+        const file = await fs.stat(path);
+        const headers = new Headers({
+          "Content-Length": String(file.size), "Content-Type": "application/octet-stream",
+          "Cache-Control": "no-store", "Cross-Origin-Resource-Policy": "same-origin",
+        });
+        const body = Readable.toWeb(createReadStream(path));
+        return new Response(body as ReadableStream<Uint8Array>, { headers });
+      } catch { return new Response(null, { status: 404 }); }
+    }
     if (url.hostname === "wiseoffice") {
       const file = editorResourcePath(officeRoot, url.pathname);
       if (!file || !["GET", "HEAD"].includes(request.method)) return new Response("not found", { status: 404 });

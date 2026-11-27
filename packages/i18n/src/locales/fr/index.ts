@@ -1707,7 +1707,9 @@ sklm: {
       grant: "Enregistrer l’autorisation",
       revoke: "Révoquer l’accès",
     },
+    teamDirectory: en.panel.teamDirectory,
     onlineEditing: {
+      ...en.panel.onlineEditing,
       prepareWithTeaching: "Prepare with narration",
       prepareTeachingSummary: "Upload PPTX and initialize narration for {{pageCount}} pages ({{narrationCount}} speech segments).",
       prepareTeachingAudioSummary: "After confirmation, share {{count}} verified narration/music files with this team. Members can access them. Existing audio is reused without regeneration.",

@@ -13,7 +13,25 @@ type SourceOperation = { ownerId: string; sessionId: string; busy: boolean; revi
 type SourceDisplay = { operation: SourceOperation; error: "failed" | "requiresPause" | null; result?: CoursewareOnlineSourceReviewResult };
 
 /** Native sync notifications are not server archive receipts. */
-export function CoursewareOnlineEditor({ projectId, onClose, manageTeachingPause = false }: { projectId: string; onClose(): void; manageTeachingPause?: boolean }) {
+const failureKeys = {
+  COURSEWARE_ONLINE_PLATFORM_46402: "missingSource",
+  COURSEWARE_ONLINE_PLATFORM_46501: "missingSource",
+  COURSEWARE_ONLINE_PLATFORM_46504: "savePending",
+  COURSEWARE_ONLINE_PLATFORM_46505: "saveFailed",
+  COURSEWARE_ONLINE_PLATFORM_46506: "saveConflict",
+  COURSEWARE_ONLINE_PLATFORM_46901: "temporarilyPaused",
+  COURSEWARE_ONLINE_PLATFORM_46800: "temporarilyPaused",
+  COURSEWARE_ONLINE_PLATFORM_46100: "accessChanged",
+  COURSEWARE_ONLINE_ACCESS_CHANGED: "accessChanged",
+  COURSEWARE_ONLINE_PLATFORM_46200: "inactive",
+  COURSEWARE_ONLINE_SESSION_INACTIVE: "inactive",
+  PLATFORM_46200: "inactive",
+  COURSEWARE_ONLINE_READ_ONLY: "readOnly",
+} as const;
+
+export function CoursewareOnlineEditor({ projectId, title, readOnly, blocked, onClose, manageTeachingPause = false }: {
+  projectId: string; title?: string; readOnly?: boolean; blocked?: boolean; onClose(): void; manageTeachingPause?: boolean;
+}) {
   const { t } = useTranslation();
   const sessionId = useAppStore(state => state.activeSessionId);
   const currentSession = useRef(sessionId); currentSession.current = sessionId;
@@ -21,10 +39,11 @@ export function CoursewareOnlineEditor({ projectId, onClose, manageTeachingPause
   const active = useRef<{ ownerId: string } | null>(null);
   const close = useRef(onClose);
   close.current = onClose;
+  const isBlocked = useRef(blocked); isBlocked.current = blocked;
   const [attempt, setAttempt] = useState(0);
   const [status, setStatus] = useState<OnlineState["status"]>("opening");
   const [unavailable, setUnavailable] = useState(false);
-  const [failureKey, setFailureKey] = useState<"error" | "inactive" | "readOnly" | "accessChanged">("error");
+  const [failureKey, setFailureKey] = useState<(typeof failureKeys)[keyof typeof failureKeys] | "error">("error");
   const [ownerId, setOwnerId] = useState<string | null>(null);
   const [nativePaused, setNativePaused] = useState(false);
   const sourceAllowed = useRef(false);
@@ -134,12 +153,10 @@ export function CoursewareOnlineEditor({ projectId, onClose, manageTeachingPause
         setNativePaused(false);
       }
       setUnavailable(!next.available);
-      setFailureKey(next.errorCode === "PLATFORM_46200" || next.errorCode === "COURSEWARE_ONLINE_PLATFORM_46200" || next.errorCode === "COURSEWARE_ONLINE_SESSION_INACTIVE" ? "inactive"
-        : next.errorCode === "COURSEWARE_ONLINE_READ_ONLY" ? "readOnly"
-          : next.errorCode === "COURSEWARE_ONLINE_ACCESS_CHANGED" ? "accessChanged" : "error");
+      setFailureKey(failureKeys[next.errorCode as keyof typeof failureKeys] ?? "error");
       setStatus(next.status === "closed" ? "error" : next.status);
       if (next.available && next.status !== "closed" && next.status !== "error") {
-        void api.coursewareOnlineSetVisible(current.ownerId, !sourceOperation.current).catch(() => {});
+        void api.coursewareOnlineSetVisible(current.ownerId, !isBlocked.current && !sourceOperation.current).catch(() => {});
       }
     };
     const unsubscribe = api.onCoursewareOnlineState(accept);
@@ -155,7 +172,11 @@ export function CoursewareOnlineEditor({ projectId, onClose, manageTeachingPause
       if (!next.available) { setUnavailable(true); setStatus("error"); return; }
       accept(next);
     }, () => {
-      if (active.current === current) setStatus("error");
+      if (active.current !== current) return;
+      setStatus("error");
+      void api.coursewareOnlineState().then(state => {
+        if (active.current === current && !state.available) setUnavailable(true);
+      }).catch(() => {});
     });
     return () => {
       clearSource();
@@ -166,6 +187,10 @@ export function CoursewareOnlineEditor({ projectId, onClose, manageTeachingPause
       void api.coursewareOnlineClose(current.ownerId).catch(() => {});
     };
   }, [projectId, attempt]);
+
+  useEffect(() => {
+    if (active.current && ["ready", "sync-pending", "sync-reported"].includes(status)) void api.coursewareOnlineSetVisible(active.current.ownerId, !blocked && !sourceOperation.current).catch(() => {});
+  }, [blocked]);
 
   useEffect(() => {
     const host = surface.current;
@@ -199,19 +224,21 @@ export function CoursewareOnlineEditor({ projectId, onClose, manageTeachingPause
   }, [sessionId]);
   const source = sourceDisplay && currentSource(sourceDisplay.operation) ? sourceDisplay : null;
 
+  const sessionInactive = status === "error" && failureKey === "inactive" && !unavailable;
   const statusKey = status === "sync-pending" ? "syncPending" : status === "sync-reported" ? "syncReported"
     : status === "ready" ? "ready" : status === "opening" ? "opening" : "error";
   return <section className="ppt-editor-tab courseware-online-editor" style={{ display: "flex", flexDirection: "column" }} aria-label={t("panel.onlineEditing.title")}>
     <header className="ppt-editor-toolbar" style={{ flexShrink: 0 }}>
       <div className="ppt-editor-document">
-        <strong>{t("panel.onlineEditing.title")}</strong>
-        <span role="status" title={t(`panel.onlineEditing.${statusKey}`)}>{t(`panel.onlineEditing.${statusKey}`)}</span>
+        <strong>{title || t("panel.onlineEditing.title")}</strong>
+        {readOnly && <span>{t("panel.teamDirectory.readOnly")}</span>}
+        {!sessionInactive && <span role="status" title={t(`panel.onlineEditing.${statusKey}`)}>{t(`panel.onlineEditing.${statusKey}`)}</span>}
       </div>
       {status === "error" && !unavailable && <button type="button" onClick={() => leave("retry")}>{t("panel.onlineEditing.retry")}</button>}
-      <button type="button" onClick={() => leave("back")}>{t("panel.onlineEditing.back")}</button>
+      <button type="button" onClick={() => leave("back")}>{t(title ? "common.close" : "panel.onlineEditing.back")}</button>
     </header>
-    {(status === "error" || unavailable) && <p role="alert">{t(unavailable ? "panel.onlineEditing.unavailable" : `panel.onlineEditing.${failureKey}`)}</p>}
-    {manageTeachingPause && !source && <div className="courseware-online-teaching-discard">
+    {(status === "error" || unavailable) && <p className="courseware-online-join-error" role="alert">{t(unavailable ? "panel.onlineEditing.unavailable" : `panel.onlineEditing.${failureKey}`)}</p>}
+    {sourceAllowed.current && !source && <div className="courseware-online-teaching-discard">
       <p role="note">{t("panel.onlineSource.savedScope")}</p>
       <button type="button" disabled={!sessionId || !ownerId || unavailable ||
         !["ready", "sync-pending", "sync-reported"].includes(status)} onClick={() => void beginSource()}>{t("panel.onlineSource.begin")}</button>
@@ -234,7 +261,7 @@ export function CoursewareOnlineEditor({ projectId, onClose, manageTeachingPause
     </div>}
     <div className="ppt-editor-body" style={{ flex: 1, display: source ? "none" : undefined }}>
       <div className="ppt-editor-surface" ref={surface} />
-      {ownerId && manageTeachingPause && !source && <aside className="courseware-teaching">
+      {ownerId && manageTeachingPause && !sessionInactive && !source && <aside className="courseware-teaching">
         <CoursewareOnlineBarrierPanel key={ownerId} ownerId={ownerId}
           enabled={!unavailable && status !== "opening"} blocked={false}
           onHeldChange={setNativePaused} onResumed={() => setNativePaused(false)} />

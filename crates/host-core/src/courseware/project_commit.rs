@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 const SOURCE: &str = "lesson.pptx";
 const TEACHING: &str = "lesson.teaching.json";
-const MAX_SOURCE: u64 = 50 * 1024 * 1024;
+const MAX_SOURCE: u64 = super::MAX_INPUT_BYTES;
 const MAX_TEACHING: u64 = 8 * 1024 * 1024;
 const MAX_JOURNAL: u64 = 4096;
 

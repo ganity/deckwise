@@ -31,6 +31,11 @@ export function CoursewareGroupPanel({ projects, groupId, onGroupChange, onProje
   const [name, setName] = useState("");
   const [query, setQuery] = useState("");
   const [candidates, setCandidates] = useState<CoursewareTeamMemberCandidate[]>();
+  const [invitation, setInvitation] = useState<{ groupId: string; link: string }>();
+  const [invitationStatus, setInvitationStatus] = useState<"copied" | "revoked" | "manualCopy">();
+  const [joinForm, setJoinForm] = useState(false);
+  const [joinLink, setJoinLink] = useState("");
+  const [invitedGroup, setInvitedGroup] = useState<Pick<CoursewareGroup, "groupId" | "name">>();
   const [shareProject, setShareProject] = useState("");
   const [transferProject, setTransferProject] = useState("");
   const [confirmation, setConfirmation] = useState<Confirmation>();
@@ -45,7 +50,7 @@ export function CoursewareGroupPanel({ projects, groupId, onGroupChange, onProje
   const owner = group?.role === "OWNER";
   const manage = !group?.archived && (owner || group?.role === "ADMIN");
   const title = (projectId: string) => projects.find((item) => item.projectId === projectId)?.title || projectId;
-  const shareable = projects.filter((item) => item.role === "OWNER" && !item.groupId);
+  const shareable = projects.filter((item) => item.role === "OWNER" && !item.groupId && item.teachingReady !== false);
   const transferable = projects.filter((item) => item.role === "OWNER" && item.groupId === groupId);
 
   async function run(work: (current: () => boolean) => Promise<void>) {
@@ -98,9 +103,32 @@ export function CoursewareGroupPanel({ projects, groupId, onGroupChange, onProje
   const choose = (id: string) => run(async (current) => {
     setConfirmation(undefined); setNameForm(undefined); setCandidates(undefined); setQuery("");
     setShareProject(""); setTransferProject(""); setEditingIds([]);
+    setInvitation(undefined); setInvitationStatus(undefined);
     const result = id ? await api.coursewareGroups({ action: "members", groupId: id }) : [];
     if (!current()) return;
     setMembers(result);
+    onGroupChange(id);
+  });
+
+  const closeJoinForm = () => {
+    setJoinForm(false);
+    setJoinLink("");
+    setInvitedGroup(undefined);
+  };
+
+  const acceptInvitation = () => run(async (current) => {
+    const { groupId: id } = await api.coursewareGroups({ action: "acceptInvitation", link: joinLink });
+    if (!current()) return;
+    onProjectsChanged();
+    const [nextGroups, nextMembers] = await Promise.all([
+      api.coursewareGroups({ action: "list" }), api.coursewareGroups({ action: "members", groupId: id }),
+    ]);
+    if (!current()) return;
+    setGroups(nextGroups); setMembers(nextMembers);
+    setConfirmation(undefined); setNameForm(undefined); setCandidates(undefined); setQuery("");
+    setShareProject(""); setTransferProject(""); setEditingIds([]);
+    setInvitation(undefined); setInvitationStatus(undefined);
+    closeJoinForm();
     onGroupChange(id);
   });
 
@@ -112,7 +140,9 @@ export function CoursewareGroupPanel({ projects, groupId, onGroupChange, onProje
     const [nextGroups, nextMembers] = await Promise.all([api.coursewareGroups({ action: "list" }), api.coursewareGroups({ action: "members", groupId: id })]);
     if (!current()) return;
     setGroups(nextGroups); setMembers(nextMembers); setNameForm(undefined);
+    if (id !== groupId) { setInvitation(undefined); setInvitationStatus(undefined); }
     onGroupChange(id);
+    onProjectsChanged();
   });
 
   const changeRole = (userId: number, role: "ADMIN" | "MEMBER") => run(async (current) => {
@@ -137,6 +167,10 @@ export function CoursewareGroupPanel({ projects, groupId, onGroupChange, onProje
     }
     if (!current()) return;
     setConfirmation(undefined); setShareProject(""); setTransferProject("");
+    if (confirmation.action === "removeMember" || confirmation.action === "archive") {
+      setInvitation(undefined);
+      setInvitationStatus(undefined);
+    }
     const nextGroups = await api.coursewareGroups({ action: "list" });
     const stillMember = nextGroups.some((item) => item.groupId === groupId);
     const nextMembers = stillMember ? await api.coursewareGroups({ action: "members", groupId }) : [];
@@ -158,7 +192,28 @@ export function CoursewareGroupPanel({ projects, groupId, onGroupChange, onProje
       </label>
       <button type="button" className="btn btn-secondary" disabled={busy || !available}
         onClick={() => { setName(""); setNameForm("create"); }}>{t("panel.teamGroups.create")}</button>
+      <button type="button" className="btn btn-secondary" disabled={busy || !available}
+        onClick={() => { setError(""); if (joinForm) closeJoinForm(); else setJoinForm(true); }}
+        aria-expanded={joinForm}>{t("panel.teamDirectory.invitation.accept")}</button>
     </div>
+    {joinForm && <form className="team-project-member-search" onSubmit={(event) => {
+      event.preventDefault();
+      if (invitedGroup) void acceptInvitation();
+      else void run(async (current) => {
+        const result = await api.coursewareGroups({ action: "previewInvitation", link: joinLink });
+        if (current()) setInvitedGroup(result);
+      });
+    }}>
+      <label>{t("panel.teamDirectory.invitation.link")}<input value={joinLink} maxLength={2048} disabled={busy}
+        spellCheck={false} onChange={(event) => { setJoinLink(event.currentTarget.value); setInvitedGroup(undefined); setError(""); }} /></label>
+      {invitedGroup && <p role="status">{t("panel.teamDirectory.invitation.joinGroup", { name: invitedGroup.name })}</p>}
+      <button type="submit" className="btn btn-primary" disabled={busy || !joinLink.trim()}>
+        {t(invitedGroup ? "panel.teamDirectory.invitation.confirmJoin" : "panel.teamDirectory.invitation.preview")}
+      </button>
+      <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => {
+        closeJoinForm(); setError("");
+      }}>{t("common.cancel")}</button>
+    </form>}
     {nameForm && <form className="team-project-member-search" onSubmit={(event) => { event.preventDefault(); void saveName(); }}>
       <label>{t("panel.teamGroups.name")}<input value={name} maxLength={120} disabled={busy}
         onChange={(event) => setName(event.currentTarget.value)} /></label>
@@ -178,6 +233,33 @@ export function CoursewareGroupPanel({ projects, groupId, onGroupChange, onProje
         </> : <button type="button" className="btn btn-secondary" disabled={busy}
           onClick={() => setConfirmation({ action: "leave" })}>{t("panel.teamGroups.leave")}</button>}
       </div>}
+      {manage && <details key={groupId} className="courseware-group-members">
+        <summary>{t("panel.teamDirectory.invitation.heading")}</summary>
+        <p>{t("panel.teamDirectory.invitation.help")}</p>
+        <div className="courseware-group-toolbar">
+          <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => void run(async (current) => {
+            const { link } = await api.coursewareGroups({ action: "createInvitation", groupId });
+            if (current()) { setInvitation({ groupId, link }); setInvitationStatus(undefined); }
+          })}>{t("panel.teamDirectory.invitation.create")}</button>
+          <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => void run(async (current) => {
+            await api.coursewareGroups({ action: "revokeInvitation", groupId });
+            if (current()) { setInvitation(undefined); setInvitationStatus("revoked"); }
+          })}>{t("panel.teamDirectory.invitation.revoke")}</button>
+        </div>
+        {invitation?.groupId === groupId && <div className="team-project-member-search">
+          <label>{t("panel.teamDirectory.invitation.link")}<input value={invitation.link} readOnly
+            onFocus={(event) => event.currentTarget.select()} /></label>
+          <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => void run(async (current) => {
+            try {
+              await navigator.clipboard.writeText(invitation.link);
+              if (current()) setInvitationStatus("copied");
+            } catch {
+              if (current()) setInvitationStatus("manualCopy");
+            }
+          })}>{t("panel.teamDirectory.invitation.copy")}</button>
+        </div>}
+        {invitationStatus && <p role="status">{t(`panel.teamDirectory.invitation.${invitationStatus}`)}</p>}
+      </details>}
       {editingIds.length > 0 && <p role="status">{t("panel.teamGroups.active", { projects: editingIds.map(title).join(", ") })}</p>}
       <details className="courseware-group-members">
         <summary>{t("panel.teamGroups.members")}</summary>
@@ -253,6 +335,7 @@ export function CoursewareGroupPanel({ projects, groupId, onGroupChange, onProje
     {error && <p role="alert">{
       error.includes("GROUP_SHARE_REVIEW_CHANGED") ? t("panel.teamGroups.reviewChanged") :
       error.includes("GROUP_MEMBER_OWNS_PROJECT") ? t("panel.teamGroups.transferFirst") :
+      error.includes("GROUP_INVITATION_INVALID") ? t("panel.teamDirectory.invitation.invalid") :
       error.includes("GROUP_ACTIVE_EDITING") ? t("panel.teamGroups.finishEditing") : error
     }</p>}
   </section>;

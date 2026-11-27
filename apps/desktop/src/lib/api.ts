@@ -178,7 +178,7 @@ import {
 type CoursewareFixedShareRecovery = {
   intent: {
     intentId: string;
-    state: "unknown" | "bound";
+    state: "uploading" | "unknown" | "bound";
     receiptAware?: boolean;
     selection: {
       projectId: string;

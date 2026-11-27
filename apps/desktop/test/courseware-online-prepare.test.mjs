@@ -11,16 +11,19 @@ import { IPC, IPC_WHITELIST } from "../../../packages/shared/dist/protocol.js";
 const require = createRequire(import.meta.url);
 const bytes = Buffer.from("PK\x03\x04ppt/presentation.xml[Content_Types].xml");
 const hash = value => createHash("sha256").update(value).digest("hex");
-const limit = 20 * 1024 * 1024;
+const limit = 100 * 1024 * 1024;
 const projectId = "22222222-2222-4222-8222-222222222222";
 const revision = "33333333-3333-4333-8333-333333333333";
+let nativePackage;
 const seedTools = await load("courseware-online-seed", { "@pi-desktop/shared": shared });
 const audioTools = await load("courseware-online-audio", { "@pi-desktop/shared": shared });
 const { CoursewareOnlinePreparation } = await load("courseware-online-prepare", {
   "@pi-desktop/shared": shared, "./courseware-online-audio": audioTools,
   "./courseware-online-editing": { COURSEWARE_ONLINE_MAX_SOURCE_BYTES: limit },
   "./courseware-source-files": { sourceHash: hash, readLiveSource: async (_workspace, path) => fs.readFile(path) },
+  "./fs-panel": { resolveRealOpenablePath: path => fs.realpath(path) },
   "./courseware-online-seed": seedTools,
+  "./courseware-native-package": { readNativeTeachingPackage: async () => nativePackage },
 });
 async function load(name, deps) {
   const exports = {};
@@ -345,6 +348,9 @@ test("team sync checks the task's saved PPT before starting and again before upl
   f.task.importPath = otherPath;
   await assert.rejects(reviewTeam(), /PREPARATION_CHANGED/);
   f.task.importPath = f.path;
+  await assert.rejects(reviewTeam(), /TEACHING_NOT_READY/);
+  nativePackage = { documentId: f.snapshot.documentId, pages: f.seedContext.project.pages };
+  t.after(() => { nativePackage = undefined; });
   const review = await reviewTeam();
   f.task.generatedPath = otherPath;
   await assert.rejects(f.preparation.confirm(review.reviewId), /PREPARATION_CHANGED/);

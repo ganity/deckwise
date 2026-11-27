@@ -15,3 +15,4 @@ export { prepareMaicAssessmentSpeech } from './maic-assessment-speech';
 export { validSpeechAnimationSequence } from "./speech-animation-sequence";
 
 export { inspectNativePlayback } from './conversion/lib/courseware/native-playback-preflight';
+export { validatePptxFile, readPptxCustomXml } from './conversion/scripts/pptx-file-package';

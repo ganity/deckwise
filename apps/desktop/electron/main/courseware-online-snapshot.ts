@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { COURSEWARE_MAX_MEDIA_ASSET_BYTES, isCoursewareOnlineSourceMapping, isCoursewareProject,
+import { COURSEWARE_MAX_MEDIA_ASSET_BYTES, COURSEWARE_MAX_TEAM_PPTX_BYTES, isCoursewareOnlineSourceMapping, isCoursewareProject,
   isCoursewareSnapshot, isCoursewareTeamAssetRef, type CoursewareSnapshot } from "@pi-desktop/shared";
 import type { CoursewareMediaClient } from "./courseware-media";
 import type { CoursewareOnlineSourceReview } from "./courseware-online-editing";
@@ -44,7 +44,7 @@ export async function importOnlineCoursewareSnapshot(input: CoursewareOnlineSnap
       !hash(expected.callbackId) || review.callbackId !== expected.callbackId ||
       !uuid(review.snapshotId) || review.snapshotId !== expected.source?.revision ||
       !hash(expected.source?.sha256) || !isDeepStrictEqual(project.source, expected.source) ||
-      !Number.isSafeInteger(expected.sourceByteLength) || expected.sourceByteLength < 1 || expected.sourceByteLength > 20 * 1024 * 1024 ||
+      !Number.isSafeInteger(expected.sourceByteLength) || expected.sourceByteLength < 1 || expected.sourceByteLength > COURSEWARE_MAX_TEAM_PPTX_BYTES ||
       review.sourceByteLength !== expected.sourceByteLength || review.teaching.mappingRevision !== mapping.revision ||
       mapping.sourceSha256 !== project.source.sha256 || mapping.pages.length !== project.pages.length ||
       mapping.pages.some((page, index) => page.pageId !== project.pages[index]?.pageId)) throw invalid();

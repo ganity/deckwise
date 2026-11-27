@@ -1,15 +1,16 @@
+import { validatePptxFile } from "@pi-desktop/courseware-runtime/node";
 import { readNativeTeachingPackage } from "./courseware-native-package";
 import { createHash, randomUUID } from "node:crypto";
 import { promises as fs, type BigIntStats } from "node:fs";
 import { basename, dirname, extname, join, relative } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { coursewareTeachingProgress, isCoursewareProject, type CoursewareTeachingProgress, getOfficeExtension, assertPptEditorCommand, assertPptEditorContext, assertPptEditorCommandResult, samePptEditorBinding, type PptEditorBinding, type OfficeExtension } from "@pi-desktop/shared";
-import { jobIdFor, listRevisions, publishRevision, replaceSourceFile, type Revision } from "./ppt-editor-files";
+import { COURSEWARE_MAX_TEAM_PPTX_BYTES, coursewareTeachingProgress, isCoursewareProject, type CoursewareTeachingProgress, getOfficeExtension, assertPptEditorCommand, assertPptEditorContext, assertPptEditorCommandResult, samePptEditorBinding, type PptEditorBinding, type OfficeExtension } from "@pi-desktop/shared";
+import { hashDocument, jobIdFor, listRevisions, publishRevision, replaceSourceFile, type Revision } from "./ppt-editor-files";
 import { requestPptEditor } from "./ppt-editor-request";
 import { MAX_OFFICE_BYTES, validateOfficeBytes, officeSaveExtension } from "./office-file";
 import { app, session, WebContentsView, type BrowserWindow, type IpcMain } from "electron";
 import { resolveRealOpenablePath, resolveRealPathForCreateWithinRoot } from "./fs-panel";
-import { installEditorHostProtocol } from "./editor-host-protocol";
+import { installEditorHostProtocol, offerEditorDocument } from "./editor-host-protocol";
 import {
   PPT_EDITOR_HANDSHAKE_TIMEOUT_MS,
   PPT_EDITOR_DOCUMENT_OPEN_TIMEOUT_MS,
@@ -183,19 +184,22 @@ export class PptEditorController {
       this.emit(state);
       return state;
     }
-    if ((await fs.stat(sourcePath)).size > MAX_OFFICE_BYTES) throw new Error("Document exceeds 256 MiB");
-    const sourceBytes = validateOfficeBytes(await fs.readFile(sourcePath), extension);
+    const sourceSize = (await fs.stat(sourcePath)).size;
+    const largePptx = this.module && extension === "pptx" && sourceSize > MAX_OFFICE_BYTES;
+    if (sourceSize > (largePptx ? COURSEWARE_MAX_TEAM_PPTX_BYTES : MAX_OFFICE_BYTES)) throw new Error("Document exceeds the supported file size");
+    if (largePptx) await validatePptxFile(sourcePath);
+    const sourceBytes = largePptx ? null : validateOfficeBytes(await fs.readFile(sourcePath), extension);
     const revisionRoot = await resolveRealPathForCreateWithinRoot(workspaceRoot, extension === "pptx" ? REVISION_DIR : ".deckwise-office/revisions");
     if (!revisionRoot) throw new Error("Revision 目录无法安全创建");
     const jobId = jobIdFor(workspaceRoot, sourcePath);
     let revisions = await listRevisions(revisionRoot, jobId);
-    const sourceHash = createHash("sha256").update(sourceBytes).digest("hex");
+    const sourceHash = sourceBytes ? createHash("sha256").update(sourceBytes).digest("hex") : await hashDocument(sourcePath);
     if (revisions.at(-1)?.sha256 !== sourceHash) {
       await fs.mkdir(revisionRoot, { recursive: true });
       await publishRevision({
         root: revisionRoot,
         jobId,
-        bytes: sourceBytes,
+        ...(sourceBytes ? { bytes: sourceBytes } : { sourcePath, sha256: sourceHash, size: sourceSize }),
         extension,
         cause: revisions.length ? "edited" : "generated",
         expectedRevision: revisions.at(-1)?.revision ?? 0,
@@ -243,13 +247,17 @@ export class PptEditorController {
       if (this.module) this.sendCommand("document:configure-ui", this.ui);
       const documentDeadline = Date.now() + PPT_EDITOR_DOCUMENT_OPEN_TIMEOUT_MS;
       const commandId = `deckwise-${++this.commandSequence}`;
-      await openPptEditorDocument(this.ipcMain, view.webContents.id, commandId, () => this.sendCommand("document:open-buffer", {
-        fileName: `${basename(sourcePath, extname(sourcePath))}.${getOfficeExtension(revision.file) ?? extension}`,
-        buffer: transferableBuffer(sourceBytes),
-        readonly: readOnly,
-        editorBinding: extension === "pptx" ? this.bridgeBinding : undefined,
-        trackPageLineage: extension === "pptx" ? true : undefined,
-      }, commandId), abort.signal, Math.max(1, documentDeadline - Date.now()));
+      const staged = sourceBytes ? null : offerEditorDocument(view.webContents.session.protocol, revision.documentPath);
+      try {
+        await openPptEditorDocument(this.ipcMain, view.webContents.id, commandId, () => this.sendCommand(
+          staged ? "document:open-buffer-file" : "document:open-buffer", {
+            fileName: `${basename(sourcePath, extname(sourcePath))}.${getOfficeExtension(revision.file) ?? extension}`,
+            ...(staged ? { fileUrl: staged.url, byteLength: sourceSize } : { buffer: transferableBuffer(sourceBytes!) }),
+            readonly: readOnly,
+            editorBinding: extension === "pptx" ? this.bridgeBinding : undefined,
+            trackPageLineage: extension === "pptx" ? true : undefined,
+          }, commandId), abort.signal, Math.max(1, documentDeadline - Date.now()));
+      } finally { staged?.revoke(); }
       if (this.view !== view) throw new Error("Editor opening was cancelled");
       if (extension === "pptx") {
         // document:opened acknowledges construction, before the native SDK is loaded.
@@ -553,10 +561,11 @@ export class PptEditorController {
     const sourceHash = document.sourceHash;
     if (!workspaceRoot || await resolveRealOpenablePath(document.sourcePath, workspaceRoot) !== document.sourcePath) throw new Error("Teaching source is outside the current workspace");
     const file = await fs.open(document.sourcePath, "r");
+    const limit = document.extension === "pptx" ? COURSEWARE_MAX_TEAM_PPTX_BYTES : MAX_OFFICE_BYTES;
     let stamp: string, digest: string;
     try {
       const before = await file.stat({ bigint: true });
-      if (!before.isFile() || before.size > BigInt(MAX_OFFICE_BYTES)) throw new Error("Teaching source exceeds 256 MiB or is not a regular file");
+      if (!before.isFile() || before.size > BigInt(limit)) throw new Error("Teaching source exceeds the supported file size or is not a regular file");
       stamp = sourceStamp(before);
       // Linux ctime catches same-size edits with restored mtime; other platforms keep full hashing.
       const verified = process.platform === "linux" ? document.verifiedSource : undefined;
@@ -568,7 +577,7 @@ export class PptEditorController {
         let size = 0;
         for await (const chunk of file.createReadStream({ autoClose: false })) {
           size += chunk.length;
-          if (size > MAX_OFFICE_BYTES) throw new Error("Teaching source exceeds 256 MiB");
+          if (size > limit) throw new Error("Teaching source exceeds the supported file size");
           hash.update(chunk);
         }
         digest = hash.digest("hex");
@@ -713,7 +722,7 @@ export class PptEditorController {
     clearTimeout(this.saveTimer);
     const bytes = new Uint8Array(message.bytes ?? new ArrayBuffer(0));
     void (async () => {
-      const sourceHash = createHash("sha256").update(await fs.readFile(current.sourcePath)).digest("hex");
+      const sourceHash = await hashDocument(current.sourcePath);
       if (sourceHash !== current.sourceHash) throw new Error("Source file changed outside the editor; preserve both versions before retrying");
       const revision = await publishRevision({
         root: current.revisionRoot,
@@ -728,7 +737,7 @@ export class PptEditorController {
       let installed = false;
       try {
         const nativeTeaching = current.extension === "pptx" ? await readNativeTeachingPackage(bytes) : undefined;
-        const baselineNative = current.extension === "pptx" ? await readNativeTeachingPackage(await fs.readFile(current.savedRevision.documentPath)) : undefined;
+        const baselineNative = current.extension === "pptx" ? await readNativeTeachingPackage(current.savedRevision.documentPath) : undefined;
         if (baselineNative && (!nativeTeaching || nativeTeaching.documentId !== baselineNative.documentId)) throw new Error("Native export lost or changed teaching identity");
         if (this.nativeSave && current.extension === "pptx") synchronized = await this.nativeSave({
           workspace: current.workspaceRoot, sourcePath: current.sourcePath,

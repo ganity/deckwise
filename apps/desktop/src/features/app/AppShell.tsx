@@ -1,10 +1,13 @@
-import { lazy, Suspense, type CSSProperties, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { TooltipButton, cx } from "../../components/ui";
 import {
   IconNewSession,
   IconPanel,
   IconPanelOpen,
 } from "../../components/icons";
+import type { CoursewareGroup, CoursewareTeamProject } from "@pi-desktop/shared";
+import { CoursewareGroupPanel } from "../../components/workpanel/CoursewareGroupPanel";
+import { CoursewareOnlineEditor } from "../../components/workpanel/CoursewareOnlineEditor";
 import { Sidebar } from "../../components/Sidebar";
 import { ConversationTopbar } from "../../components/ConversationTopbar";
 import { WorkPanel } from "../../components/workpanel/WorkPanel";
@@ -78,6 +81,33 @@ export function AppShell() {
     workPanelToggleTooltip,
   } = useAppShellRuntime();
 
+  const [teamView, setTeamView] = useState<{ project: CoursewareTeamProject } | { manage: true }>();
+  const [managedGroup, setManagedGroup] = useState("");
+  const [teamDirectory, setTeamDirectory] = useState<{ groups: CoursewareGroup[]; projects: CoursewareTeamProject[] }>();
+  const [teamLoadError, setTeamLoadError] = useState(false);
+  const [directoryRequest, refreshDirectory] = useState(0);
+  const teamRevision = useAppStore(state => state.coursewareTeamRevision);
+  const refreshTeams = useCallback(() => refreshDirectory(value => value + 1), []);
+  const closeTeam = useCallback(() => setTeamView(undefined), []);
+  useEffect(() => {
+    window.addEventListener("focus", refreshTeams);
+    return () => window.removeEventListener("focus", refreshTeams);
+  }, [refreshTeams]);
+  useEffect(() => {
+    if (!ready) return;
+    let current = true;
+    void Promise.all([api.coursewareGroups({ action: "list" }), api.coursewareTeamProjects()]).then(([groups, projects]) => {
+      if (!current) return;
+      setTeamDirectory({ groups, projects });
+      setTeamLoadError(false);
+    }, () => {
+      if (current) setTeamLoadError(true);
+    });
+    return () => { current = false; };
+  }, [ready, directoryRequest, teamRevision]);
+  useEffect(closeTeam, [activeSessionId, page, newTaskDialogOpen, closeTeam]);
+  const teamProject = teamView && "project" in teamView ? teamView.project : undefined;
+
   let shell: ReactNode = null;
   if (ready) {
     if (page === "settings") {
@@ -96,7 +126,7 @@ export function AppShell() {
     } else {
       shell = (
         <>
-          {!workPanelMaximized && (!sidebarCollapsed || sidebarExiting) ? (
+          {(teamView || !workPanelMaximized) && (!sidebarCollapsed || sidebarExiting) ? (
             <Sidebar
               className={cx(sidebarEntering && "is-entering", sidebarExiting && "is-exiting")}
               onAnimationEnd={handleSidebarAnimationEnd}
@@ -105,10 +135,17 @@ export function AppShell() {
               sidebarWidth={sidebarWidth}
               onWidthChange={handleSidebarWidthChange}
               onWidthCommit={handleSidebarWidthCommit}
+              teamDirectory={teamDirectory}
+              teamLoadError={teamLoadError}
+              selectedTeamProjectId={teamProject?.projectId}
+              onRefreshTeams={refreshTeams}
+              onOpenTeamProject={project => setTeamView({ project })}
+              onManageTeams={groupId => { setManagedGroup(groupId ?? ""); setTeamView({ manage: true }); }}
+              onOpenLocal={closeTeam}
             />
           ) : null}
 
-          {workPanelMaximized && (
+          {!teamView && workPanelMaximized && (
             /* MainChat is absent; the panel header owns dragging while this
                pass-through row keeps the shell controls available. */
             <div
@@ -141,13 +178,13 @@ export function AppShell() {
             </div>
           )}
 
-          {!workPanelMaximized && (
-          <section className="main-pane">
+          {(teamView || !workPanelMaximized) && (
+          <section className={cx("main-pane", teamView && "team-pane")}>
             <WindowControls contained />
-            {page === "chat" ? (
+            {page === "chat" && !teamView ? (
               <ConversationTopbar
                 sidebarCollapsed={sidebarCollapsed}
-                workPanelOpen={presentedWorkPanelOpen}
+                workPanelOpen={!teamView && presentedWorkPanelOpen}
                 onToggleSidebar={toggleSidebar}
                 onNewTask={() => void runMenuCommand("newTask")}
                 onOpenSearch={() => setSearchOpen(true)}
@@ -156,7 +193,7 @@ export function AppShell() {
               <div
                 className={cx(
                   "main-titlebar",
-                  presentedWorkPanelOpen && "work-panel-open",
+                  !teamView && presentedWorkPanelOpen && "work-panel-open",
                 )}
               >
                 {sidebarCollapsed && (
@@ -228,7 +265,21 @@ export function AppShell() {
             )}
 
             <Suspense fallback={<RoutePending />}>
-              {page === "pulls" ? (
+              {teamProject ? (
+                <div className="route-page">
+                  <CoursewareOnlineEditor key={teamProject.projectId} projectId={teamProject.projectId} title={teamProject.title}
+                    readOnly={teamProject.role === "VIEWER"} blocked={searchOpen || newTaskDialogOpen} onClose={closeTeam} />
+                </div>
+              ) : teamView ? (
+                <div className="route-page"><section className="team-projects-tab" aria-label={t("panel.teamDirectory.manage")}>
+                  <header className="team-projects-header">
+                    <h2>{t("panel.teamDirectory.manage")}</h2>
+                    <button type="button" className="btn btn-secondary" onClick={closeTeam}>{t("common.close")}</button>
+                  </header>
+                  <CoursewareGroupPanel projects={teamDirectory?.projects ?? []} groupId={managedGroup}
+                    onGroupChange={setManagedGroup} onProjectsChanged={refreshTeams} />
+                </section></div>
+              ) : page === "pulls" ? (
                 <div className="route-surface route-page">
                   <PullRequestsPage />
                 </div>
@@ -243,7 +294,7 @@ export function AppShell() {
           </section>
           )}
 
-          {(presentedWorkPanelOpen || workPanelExiting) && (
+          {!teamView && (presentedWorkPanelOpen || workPanelExiting) && (
             <WorkPanel
               panelBlocked={searchOpen || newTaskDialogOpen}
               exiting={workPanelExiting}

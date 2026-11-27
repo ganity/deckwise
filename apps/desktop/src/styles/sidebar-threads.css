@@ -321,3 +321,28 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.sidebar-team-directory {
+  flex: 0 1 auto;
+  max-height: 44%;
+  overflow: auto;
+  margin-block-end: 8px;
+  padding-inline: 2px;
+}
+
+.sidebar-team-manage {
+  flex: none;
+  color: var(--ds-text-secondary);
+  font-size: var(--text-xs);
+  padding: 4px 6px;
+  border-radius: var(--radius-xs);
+}
+
+.sidebar-team-manage:hover {
+  color: var(--ds-text-primary);
+  background: var(--ds-surface-hover);
+}
+
+.sidebar-team-directory .thread-item-main {
+  padding-inline-start: 24px;
+}

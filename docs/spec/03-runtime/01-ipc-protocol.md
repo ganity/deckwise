@@ -25,7 +25,7 @@ distinct already generated archived audio assets selected for team transfer;
 the confirmation discloses that transfer. UI refuses a review whose
 teaching mode differs from the requested action.
 
-Only explicit confirmation may upload the exact reviewed PPTX (at most 20 MiB),
+Only explicit confirmation may upload the exact reviewed PPTX (at most 100 MiB),
 start with both reviewed epoch and uploaded-source revision CAS, bind that exact
 epoch, then atomically complete the Host task association. Main rechecks Chat,
 workspace, account, native saved/dirty state, source bytes and OWNER permission.
@@ -102,7 +102,12 @@ Stored input describes the original uploaded source: it neither proves parser
 lineage nor rebinds a mapping after native content/structure changes. A saved
 source with a different SHA still needs fresh parser validation and review.
 
-## Online teaching page editing (W14 source increment)
+## Legacy online teaching page editing (W14)
+
+The team editor no longer mounts the Desktop narration form. Narration,
+voice generation and slide effects belong to the teaching sidebar inside
+WiseOffice. The legacy IPC contract below is retained for compatibility.
+It does not provide WiseOffice collaboration.
 
 Five additive main-window, top-frame-only invokes share the existing allowlist
 and envelope. Exact inputs reject unknown fields/extra arguments:
@@ -123,7 +128,7 @@ No lease tokens, local paths, credentials or signed native configuration enter
 Renderer. Missing lease deadline means read-only. Platform remains authoritative
 for membership, lease proof, source/teaching revisions and atomic writes.
 
-The existing online editor sidebar reads narration and offers an explicit page
+The legacy Desktop form read narration and offered an explicit page
 selector in **initial uploaded-source logical order**. It does not follow the
 live Docs selection or attest a native slide-to-logical-page association. The
 UI warns users to stop and reconcile if slides are added, removed or reordered.
@@ -211,7 +216,7 @@ capture after restart or further edits; missing capture is 46608.
 Main's authenticated `captureSourceReview` and `getSourceReview` transport
 methods validate the exact project/source/request UUID, baseline revisions,
 force-save request, epoch, complete ordered mapping and newly issued teaching
-revision. `sourceByteLength` is the archived length, bounded to 20 MiB. These
+revision. `sourceByteLength` is the archived length, bounded to 100 MiB. These
 are Main methods, not additional Renderer invokes. The Main-only
 `downloadCallbackArchive` first obtains the authorized callback receipt, then
 streams its signed location without a Platform token, cookies or redirects.
@@ -304,22 +309,22 @@ permission. `ready` requires the native document-ready event, not an iframe load
 `sync-reported` means the engine reported no pending local changes; it is not a
 durable callback receipt, a new source revision, or permission to publish.
 
-The Main-only client joins an already active, bound Platform editing session.
-It reads that session and requests its original epoch/key's short-lived signed
-config, retaining the immutable source tuple and actual user identity. OWNER
-and EDITOR are offered the team UI action; Platform remains the permission
-authority. A signed read-only/view configuration rejects with
-`COURSEWARE_ONLINE_READ_ONLY`, including direct IPC calls by a Viewer. Missing
-or inactive sessions fail without starting, binding, replacing or ending a
-shared session. Closing this local view does not disconnect other members.
+Main calls Platform's `POST /courseware/team/projects/{projectId}/editing-session/open`.
+Platform checks the current team role and reuses a live editing session. After
+Document Server archives the complete PPTX on close, the next open adopts that
+saved revision and starts a new session. A close without edits keeps the saved
+revision. Editors receive an edit config and viewers receive a view config.
+Closing the desktop surface releases only that local connection.
 
 Installation environment supplies `DECKWISE_DOCS_ONLINE_ENTRY_URL` ending in
 `/courseware-online.html` and `DECKWISE_DOCS_API_URL` with exact path
-`/web-apps/apps/api/documents/api.js`. Optional
+`/web-apps/apps/api/documents/api.js` or
+`/deckwise-office/web-apps/apps/api/documents/api.js`. Optional
 `DECKWISE_DOCS_PLUGIN_CONFIG_URL` ends in `/config.json` on the entry's origin.
 All pins require HTTPS or loopback HTTP, with no URL credentials/query/fragment.
-Missing or invalid configuration disables this entry; the existing team list
-and fixed preview remain usable. Project responses and normal renderer input
+Release builds embed the public gateway base from `DECKWISE_DOCS_PUBLIC_BASE_URL`;
+an explicit installation configuration replaces the bundled addresses.
+Missing or invalid configuration disables the editor. The sidebar team list remains available. Project responses and normal renderer input
 cannot choose these pins.
 
 Main creates a sandboxed `WebContentsView` with its own nonpersistent session

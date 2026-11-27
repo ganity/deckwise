@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { promises as fs } from "node:fs";
+import { constants, createReadStream, promises as fs } from "node:fs";
 import { basename, dirname, extname, join, relative } from "node:path";
 import type { OfficeExtension } from "@pi-desktop/shared";
 import { validateOfficeBytes } from "./office-file";
@@ -44,15 +44,20 @@ export async function listRevisions(root: string, jobId: string): Promise<Revisi
   return revisions;
 }
 
+export async function hashDocument(path: string): Promise<string> {
+  const hash = createHash("sha256");
+  for await (const bytes of createReadStream(path)) hash.update(bytes);
+  return hash.digest("hex");
+}
+
 export async function publishRevision(input: {
   root: string;
   jobId: string;
-  bytes: Uint8Array;
   extension: OfficeExtension;
   cause: Revision["cause"];
   expectedRevision: number;
-}): Promise<Revision> {
-  const bytes = validateOfficeBytes(input.bytes, input.extension);
+} & ({ bytes: Uint8Array } | { sourcePath: string; sha256: string; size: number })): Promise<Revision> {
+  const bytes = "bytes" in input ? validateOfficeBytes(input.bytes, input.extension) : null;
   const revisions = await listRevisions(input.root, input.jobId);
   const current = revisions.at(-1)?.revision ?? 0;
   if (current !== input.expectedRevision) {
@@ -67,14 +72,26 @@ export async function publishRevision(input: {
   await fs.mkdir(tempDirectory, { recursive: true });
   try {
     const documentPath = join(tempDirectory, `document.${input.extension}`);
-    await fs.writeFile(documentPath, bytes, { flag: "wx", flush: true });
+    let size: number, sha256: string;
+    if ("sourcePath" in input) {
+      await fs.copyFile(input.sourcePath, documentPath, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
+      size = (await fs.stat(documentPath)).size;
+      sha256 = await hashDocument(documentPath);
+      if (size !== input.size || sha256 !== input.sha256) throw new Error("Source file changed while staging revision");
+      const document = await fs.open(documentPath, "r+");
+      try { await document.sync(); } finally { await document.close(); }
+    } else {
+      await fs.writeFile(documentPath, bytes!, { flag: "wx", flush: true });
+      size = bytes!.byteLength;
+      sha256 = createHash("sha256").update(bytes!).digest("hex");
+    }
     const manifest = {
       revision,
       cause: input.cause,
       createdAt: new Date().toISOString(),
       file: `document.${input.extension}`,
-      size: bytes.byteLength,
-      sha256: createHash("sha256").update(bytes).digest("hex"),
+      size,
+      sha256,
     };
     await fs.writeFile(
       join(tempDirectory, "revision.json"),
@@ -99,7 +116,7 @@ export async function replaceSourceFile(sourcePath: string, bytes: Uint8Array, e
   );
   await fs.writeFile(temporaryPath, validated, { flag: "wx", flush: true });
   try {
-    if (createHash("sha256").update(await fs.readFile(sourcePath)).digest("hex") !== expectedHash) {
+    if (await hashDocument(sourcePath) !== expectedHash) {
       throw new Error("Source file changed while saving; preserve both versions before retrying");
     }
     await fs.rename(temporaryPath, sourcePath);

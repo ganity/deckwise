@@ -1,4 +1,4 @@
-import { parseMaicClassroom } from "@pi-desktop/courseware-runtime/node";
+import { parseMaicClassroom, readPptxCustomXml } from "@pi-desktop/courseware-runtime/node";
 import { createHash } from "node:crypto";
 import JSZip from "jszip";
 import { isCoursewareEnrichment, isCoursewareProject, type CoursewareProject } from "@pi-desktop/shared";
@@ -13,9 +13,9 @@ const namespace = "urn:deckwise:native-teaching:1";
 const invalid = () => new Error("Invalid native teaching package");
 
 /** Validate the actual saved carrier and every embedded asset, independently of renderer receipts. */
-export async function readNativeTeachingPackage(bytes: Uint8Array): Promise<NativeTeachingPackage | undefined> {
-  if (bytes.byteLength > 256 * 1024 * 1024) throw invalid();
-  const zip = await JSZip.loadAsync(bytes);
+export async function readNativeTeachingPackage(input: Uint8Array | string): Promise<NativeTeachingPackage | undefined> {
+  if (typeof input !== "string" && input.byteLength > 256 * 1024 * 1024) throw invalid();
+  const zip = typeof input === "string" ? await readPptxCustomXml(input) : await JSZip.loadAsync(input);
   const entries = Object.values(zip.files);
   if (entries.length > 20000) throw invalid();
   let expanded = 0;

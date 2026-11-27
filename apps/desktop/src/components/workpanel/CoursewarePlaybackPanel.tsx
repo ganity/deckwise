@@ -68,8 +68,9 @@ export function CoursewarePlaybackPanel({ view, onlineSource, sessionId, enabled
       const pending = pendingShare.current;
       const confirmed = !pending || (result.intent?.state === "bound" && result.intent.selection.snapshotId === pending.snapshotId &&
         result.intent.selection.buildId === pending.buildId && result.intent.selection.teamProjectId === pending.teamProjectId && result.intent.selection.channel === pending.channel);
-      setShareRecovery(result.intent); setShareRecoveryChecked(confirmed || result.intent?.state === "unknown");
-      shareBlocked.current = !confirmed || result.intent?.state === "unknown";
+      setShareRecovery(result.intent);
+      setShareRecoveryChecked(confirmed || (!!result.intent && result.intent.state !== "bound"));
+      shareBlocked.current = !confirmed || (!!result.intent && result.intent.state !== "bound");
       if (confirmed) pendingShare.current = null;
     }
     return result;
@@ -86,7 +87,7 @@ export function CoursewarePlaybackPanel({ view, onlineSource, sessionId, enabled
     shareBlocked.current = true;
     setShareRecovery(null); setShareRecoveryChecked(false);
     if (enabled) void api.coursewareFixedShareStatus(sessionId).then((result) => {
-      if (current) { setShareRecovery(result.intent); setShareRecoveryChecked(true); shareBlocked.current = result.intent?.state === "unknown"; }
+      if (current) { setShareRecovery(result.intent); setShareRecoveryChecked(true); shareBlocked.current = !!result.intent && result.intent.state !== "bound"; }
     }, (failure) => {
       if (current && !String(failure).includes("COURSEWARE_MEDIA_AUTH_REQUIRED")) setError(onlineSource ? t("panel.onlineSource.playbackFailed") : "无法读取分享恢复记录：" + String(failure));
     });
@@ -201,13 +202,13 @@ export function CoursewarePlaybackPanel({ view, onlineSource, sessionId, enabled
           <option value="formal">{onlineSource ? t("panel.onlineSource.formal") : "正式发布"}</option>
         </select>
       </label>
-      {onlineSource && <label><input type="checkbox" checked={shareConfirmed} disabled={!enabled || busy || !shareRecoveryChecked || shareRecovery?.state === "unknown"}
+      {onlineSource && <label><input type="checkbox" checked={shareConfirmed} disabled={!enabled || busy || !shareRecoveryChecked || (!!shareRecovery && shareRecovery.state !== "bound")}
         onChange={(event) => {
           if (currentScope.current !== scope || currentChannel.current !== teamChannel || currentBuild.current !== build) return;
           shareConsent.current = event.target.checked ? `${build.previewId}:${teamChannel}` : "";
           setShareConfirmed(event.target.checked);
         }} />{t(teamChannel === "formal" ? "panel.onlineSource.confirmFormal" : "panel.onlineSource.confirmShared")}</label>}
-      <button type="button" disabled={!enabled || busy || !(onlineSource?.teamProjectId ?? teamProjectId) || !shareRecoveryChecked || shareRecovery?.state === "unknown" || (!!onlineSource && !shareConfirmed)} onClick={() => {
+      <button type="button" disabled={!enabled || busy || !(onlineSource?.teamProjectId ?? teamProjectId) || !shareRecoveryChecked || (!!shareRecovery && shareRecovery.state !== "bound") || (!!onlineSource && !shareConfirmed)} onClick={() => {
         if (onlineSource && (!shareConfirmed || shareConsent.current !== `${build.previewId}:${teamChannel}` ||
             currentBuild.current !== build || shareBlocked.current || currentChannel.current !== teamChannel)) return;
         void run(async (current) => {
@@ -226,7 +227,16 @@ export function CoursewarePlaybackPanel({ view, onlineSource, sessionId, enabled
     </>}
     {onlineSource && !shareRecoveryChecked && <button type="button" disabled={!enabled || busy}
       onClick={() => void run(async () => { await refreshShareRecovery(); }, true)}>{t("panel.onlineSource.recover")}</button>}
-    {shareRecovery && <div role="status">
+    {shareRecovery?.state === "uploading" && <div role="status">
+      <p>{i18n.language.startsWith("zh") ? "课件上传尚未完成，可继续原来的发布。" : "The upload is incomplete. You can resume the original publication."}</p>
+      <button type="button" disabled={!enabled || busy} onClick={() => void run(async (current) => {
+        try {
+          const result = await api.coursewareFixedShareRecover(sessionId, shareRecovery.intentId);
+          if (current()) { setShareRecovery(result.intent); setShareStatus(t("panel.onlineSource.publishKnown")); }
+        } finally { if (current()) await refreshShareRecovery(); }
+      }, true)}>{i18n.language.startsWith("zh") ? "继续上传并发布" : "Resume upload and publish"}</button>
+    </div>}
+    {shareRecovery && shareRecovery.state !== "uploading" && <div role="status">
       <p>{onlineSource ? t(shareRecovery.state === "unknown" || !shareRecoveryChecked ? "panel.onlineSource.publishUnknown" : "panel.onlineSource.publishKnown") : shareRecovery.state === "unknown" ? "分享结果尚未确认，请查询原分享结果。" : "此前分享及原任务团队绑定已确认。"}</p>
       <p>团队：{shareRecovery.selection.teamProjectId} · 频道：{shareRecovery.selection.channel}</p>
       <p>Build: {shareRecovery.selection.buildId} · Snapshot: {shareRecovery.selection.snapshotId}</p>

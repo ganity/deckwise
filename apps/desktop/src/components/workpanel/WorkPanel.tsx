@@ -37,7 +37,6 @@ import {
   IconPlus,
 } from "../icons";
 import { ReviewTab } from "./ReviewTab";
-import { TeamProjectsTab } from "./TeamProjectsTab";
 import { CoursewareMediaCanvasTab } from "./CoursewareMediaCanvasTab";
 import { FilesTab } from "./FilesTab";
 import { PluginViewTab } from "./PluginViewTab";
@@ -129,13 +128,6 @@ function workPanelTools(
       tab: toolWorkPanelTab("review"),
       label: t("panel.tabs.review"),
       icon: IconDiff,
-    },
-    {
-      id: "team-projects",
-      tab: toolWorkPanelTab("team"),
-      label: "团队课件",
-      icon: IconFolderOpen,
-      description: "查看团队成员共享的课件",
     },
     {
       id: "media-canvas",
@@ -631,7 +623,7 @@ export function WorkPanel({
               role="tabpanel"
               aria-labelledby={`work-panel-tab-${activeTab.id}`}
             >
-              <TeamProjectsTab sessionId={activeSessionId ?? undefined} />
+              <p className="courseware-online-join-error">{t("panel.teamDirectory.sidebarHint")}</p>
             </div>
           )}
           {!subagentPanel && activeTab?.kind === "media-canvas" && (

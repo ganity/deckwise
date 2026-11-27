@@ -51,6 +51,10 @@
   --chat-width-transition: var(--motion-duration-normal) var(--motion-ease-out);
 }
 
+.main-pane.team-pane {
+  padding-top: var(--ds-toolbar-height);
+}
+
 /*
  * Collapsing the sidebar frees pane width; the centered band keeps the user's
  * preferred max (D439) and only compresses when the pane itself is narrower.

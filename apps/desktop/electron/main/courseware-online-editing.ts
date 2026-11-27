@@ -1,11 +1,15 @@
 import { isDeepStrictEqual } from "node:util";
 import { createHash } from "node:crypto";
-import { COURSEWARE_MAX_BYTES, isCoursewareProject, isTeachingWrite, isCoursewareOnlineSourceMapping, isCoursewareAttentionCue,
+import { constants, createWriteStream, promises as fs } from "node:fs";
+import { pipeline } from "node:stream/promises";
+import { validatePptxFile } from "@pi-desktop/courseware-runtime/node";
+import { COURSEWARE_MAX_BYTES, COURSEWARE_MAX_SOURCE_PPTX_BYTES, COURSEWARE_MAX_TEAM_PPTX_BYTES, COURSEWARE_TEAM_UPLOAD_PART_BYTES, isCoursewareProject, isTeachingWrite, isCoursewareOnlineSourceMapping, isCoursewareAttentionCue,
   type CoursewareOnlineNativeBarrier, type CoursewareOnlineLaunch, type CoursewareOnlineSession, type CoursewareProject, type TeachingWrite,
   type CoursewareOnlineSourceMapping, type CoursewareOnlineTeachingMapping } from "@pi-desktop/shared";
 import { validateOfficeBytes } from "./office-file";
 
-export const COURSEWARE_ONLINE_MAX_SOURCE_BYTES = 20 * 1024 * 1024;
+export const COURSEWARE_ONLINE_MAX_SOURCE_BYTES = COURSEWARE_MAX_SOURCE_PPTX_BYTES;
+export type OfficeArchiveData = { bytes: Buffer } | { writeTo(path: string, signal: AbortSignal): Promise<void> };
 export type CoursewareOnlineSourceVersion = {
   projectId: string;
   source: { revision: string; sha256: string };
@@ -134,7 +138,7 @@ function callbackArchive(value: unknown, sessionEpoch: number, callbackId: strin
   if (receipt.callbackId !== callbackId || receipt.key !== documentKey || receipt.sessionEpoch !== sessionEpoch ||
       ![2, 6].includes(Number(receipt.documentStatus)) || typeof receipt.documentStatus !== "number" || receipt.state !== "archived" ||
       typeof receipt.sha256 !== "string" || !sha256.test(receipt.sha256) || !positiveEpoch(receipt.byteLength) ||
-      receipt.byteLength > COURSEWARE_ONLINE_MAX_SOURCE_BYTES) throw invalid();
+      receipt.byteLength > COURSEWARE_MAX_TEAM_PPTX_BYTES) throw invalid();
   officeArchiveUrl(value.downloadUrl);
   return structuredClone(value) as CoursewareOnlineCallbackArchive;
 }
@@ -178,7 +182,7 @@ function sourceReview(value: unknown, projectId: string, snapshotId: string): Co
     "baselineSourceRevision", "baselineTeachingRevision", "teaching", "mapping"]) || value.snapshotId !== snapshotId ||
       !positiveEpoch(value.sessionEpoch) || typeof value.forceSaveRequestId !== "string" || !uuid.test(value.forceSaveRequestId) ||
       typeof value.callbackId !== "string" || !sha256.test(value.callbackId) || !positiveEpoch(value.sourceByteLength) ||
-      value.sourceByteLength > COURSEWARE_ONLINE_MAX_SOURCE_BYTES || typeof value.baselineSourceRevision !== "string" ||
+      value.sourceByteLength > COURSEWARE_MAX_TEAM_PPTX_BYTES || typeof value.baselineSourceRevision !== "string" ||
       !uuid.test(value.baselineSourceRevision) || value.baselineSourceRevision === snapshotId ||
       typeof value.baselineTeachingRevision !== "string" || !uuid.test(value.baselineTeachingRevision)) throw invalid();
   const teaching = teachingVersion(value.teaching, projectId);
@@ -194,7 +198,7 @@ function sourceVersion(value: unknown, projectId: string): CoursewareOnlineSourc
       typeof value.source.revision !== "string" || !uuid.test(value.source.revision) ||
       typeof value.source.sha256 !== "string" || !sha256.test(value.source.sha256) ||
       typeof value.requestId !== "string" || !uuid.test(value.requestId) || !epoch(value.byteLength) ||
-      value.byteLength < 1 || value.byteLength > COURSEWARE_ONLINE_MAX_SOURCE_BYTES ||
+      value.byteLength < 1 || value.byteLength > COURSEWARE_MAX_TEAM_PPTX_BYTES ||
       !(value.sessionEpoch === null && value.callbackId === null ||
         epoch(value.sessionEpoch) && value.sessionEpoch > 0 && typeof value.callbackId === "string" && sha256.test(value.callbackId))) throw invalid();
   return structuredClone(value) as unknown as CoursewareOnlineSourceVersion;
@@ -207,11 +211,13 @@ function session(value: unknown, projectId: string): CoursewareOnlineSession {
   return structuredClone(value) as unknown as CoursewareOnlineSession;
 }
 
-function launch(value: unknown, expected: CoursewareOnlineSession, principal: Principal, clientId?: string): CoursewareOnlineLaunch {
+function launch(value: unknown, projectId: string, principal: Principal, clientId?: string, expected?: CoursewareOnlineSession): CoursewareOnlineLaunch {
   if (!record(value) || !exact(value, ["projectId", "sessionEpoch", "source", "documentKey", "docsUserId", "configJson", "expiresAtEpochMillis",
         ...(Object.hasOwn(value, "clientId") ? ["clientId"] : [])]) ||
       value.clientId !== undefined && value.clientId !== clientId ||
-      value.projectId !== expected.projectId || value.sessionEpoch !== expected.epoch || value.documentKey !== expected.sessionId ||
+      value.projectId !== projectId || !epoch(value.sessionEpoch) || value.sessionEpoch < 1 ||
+      typeof value.documentKey !== "string" || !key.test(value.documentKey) ||
+      expected !== undefined && (value.sessionEpoch !== expected.epoch || value.documentKey !== expected.sessionId) ||
       value.docsUserId !== `tenant-${principal.tenantId}-user-${principal.userId}${value.clientId === undefined ? "" : `-client-${clientId}`}` ||
       !exact(value.source, ["revision", "sha256"]) || typeof value.source.revision !== "string" || !uuid.test(value.source.revision) ||
       typeof value.source.sha256 !== "string" || !/^[a-f0-9]{64}$/u.test(value.source.sha256) ||
@@ -225,13 +231,14 @@ function launch(value: unknown, expected: CoursewareOnlineSession, principal: Pr
     claims = JSON.parse(Buffer.from(config.token.split(".")[1], "base64url").toString("utf8"));
   } catch { throw invalid(); }
   if (!record(config) || !record(claims) || config.documentType !== "slide" || !record(config.document) ||
-      config.document.key !== expected.sessionId || config.document.fileType !== "pptx" || !record(config.editorConfig) ||
+      config.document.key !== value.documentKey || config.document.fileType !== "pptx" || !record(config.editorConfig) ||
       !record(config.editorConfig.user) || config.editorConfig.user.id !== value.docsUserId ||
       claims.documentType !== config.documentType || !isDeepStrictEqual(claims.document, config.document) ||
       !isDeepStrictEqual(claims.editorConfig, config.editorConfig) || claims.exp !== value.expiresAtEpochMillis / 1000) throw invalid();
   // This is binding/payload consistency only. Docs must verify the native browser JWT.
-  if (!record(config.document.permissions) || config.document.permissions.edit !== true || config.editorConfig.mode !== "edit")
-    throw new Error("COURSEWARE_ONLINE_READ_ONLY");
+  if (!record(config.document.permissions) || typeof config.document.permissions.edit !== "boolean" ||
+      config.editorConfig.mode !== (config.document.permissions.edit ? "edit" : "view")) throw invalid();
+  if (expected && !config.document.permissions.edit) throw new Error("COURSEWARE_ONLINE_READ_ONLY");
   return structuredClone(value) as unknown as CoursewareOnlineLaunch;
 }
 
@@ -340,14 +347,14 @@ export class CoursewareOnlineEditingClient {
 
   /** Main-only immutable bytes. Storage receives no Platform credentials and cannot choose a caller-supplied URL. */
   async downloadCallbackArchive(projectId: string, sessionEpoch: number, callbackId: string, documentKey: string, signal?: AbortSignal):
-    Promise<{ receipt: CoursewareOnlineCallbackArchive["receipt"]; bytes: Buffer }> {
+    Promise<{ receipt: CoursewareOnlineCallbackArchive["receipt"] } & OfficeArchiveData> {
     const principal = this.principal();
     const archive = await this.getCallbackArchive(projectId, sessionEpoch, callbackId, documentKey, signal);
-    return { receipt: archive.receipt, bytes: await this.downloadOfficeBytes(archive.downloadUrl, archive.receipt, principal, signal) };
+    return { receipt: archive.receipt, ...await this.downloadOfficeArchive(archive.downloadUrl, archive.receipt, principal, signal) };
   }
 
   /** Main-only original revision. Resolves its archive URL on Platform, never from a renderer. */
-  async downloadSource(projectId: string, sourceRevision: string, signal?: AbortSignal): Promise<{ version: CoursewareOnlineSourceVersion; bytes: Buffer }> {
+  async downloadSource(projectId: string, sourceRevision: string, signal?: AbortSignal): Promise<{ version: CoursewareOnlineSourceVersion } & OfficeArchiveData> {
     const path = this.projectPath(projectId);
     if (typeof sourceRevision !== "string" || !uuid.test(sourceRevision)) throw invalidRequest();
     const principal = this.principal();
@@ -356,7 +363,46 @@ export class CoursewareOnlineEditingClient {
     const version = sourceVersion(value.version, projectId);
     if (version.source.revision !== sourceRevision) throw invalid();
     const downloadUrl = officeArchiveUrl(value.downloadUrl);
-    return { version, bytes: await this.downloadOfficeBytes(downloadUrl, { byteLength: version.byteLength, sha256: version.source.sha256 }, principal, signal) };
+    return { version, ...await this.downloadOfficeArchive(downloadUrl, { byteLength: version.byteLength, sha256: version.source.sha256 }, principal, signal) };
+  }
+
+  private async downloadOfficeArchive(downloadUrl: string, expected: { byteLength: number; sha256: string }, principal: Principal, signal?: AbortSignal): Promise<OfficeArchiveData> {
+    if (expected.byteLength <= COURSEWARE_ONLINE_MAX_SOURCE_BYTES) {
+      return { bytes: await this.downloadOfficeBytes(downloadUrl, expected, principal, signal) };
+    }
+    return { writeTo: async (path, stagingSignal) => {
+      const cancellation = AbortSignal.any([AbortSignal.timeout(600_000), stagingSignal, ...(signal ? [signal] : [])]);
+      this.assertCurrent(principal);
+      const response = await this.options.fetch(downloadUrl, { method: "GET", cache: "no-store", credentials: "omit",
+        redirect: "error", signal: cancellation });
+      const reader = response.body?.getReader();
+      try {
+        this.assertCurrent(principal);
+        if (!response.ok || !reader) throw invalid();
+        const declared = response.headers.get("content-length");
+        if (declared !== null && declared !== String(expected.byteLength)) throw invalid();
+        let size = 0;
+        const hash = createHash("sha256");
+        const assertCurrent = () => this.assertCurrent(principal);
+        async function* verifiedChunks() {
+          for (;;) {
+            const chunk = await reader!.read();
+            assertCurrent();
+            if (chunk.done) break;
+            size += chunk.value.byteLength;
+            if (size > expected.byteLength) throw invalid();
+            hash.update(chunk.value);
+            yield chunk.value;
+          }
+          if (size !== expected.byteLength || hash.digest("hex") !== expected.sha256) throw invalid();
+        }
+        await pipeline(verifiedChunks(), createWriteStream(path, { flags: "wx", mode: 0o600, flush: true }), { signal: cancellation });
+        await validatePptxFile(path).catch(() => { throw invalid(); });
+        this.assertCurrent(principal);
+      } finally {
+        await reader?.cancel().catch(() => {});
+      }
+    } };
   }
 
   private async downloadOfficeBytes(downloadUrl: string, expected: { byteLength: number; sha256: string }, principal: Principal, signal?: AbortSignal): Promise<Buffer> {
@@ -515,7 +561,6 @@ export class CoursewareOnlineEditingClient {
 
   /** Explicit confirmed upload. Snapshot mutable input before resolving credentials; never retry a POST. */
   async uploadSource(projectId: string, input: CoursewareOnlineUploadInput, signal?: AbortSignal): Promise<CoursewareOnlineSourceVersion> {
-    const path = `${this.projectPath(projectId)}/sources`;
     if (!record(input) || !exact(input, ["requestId", "sourceSha256", "bytes", "filename",
       ...(Object.hasOwn(input, "expectedSourceRevision") ? ["expectedSourceRevision"] : [])]) ||
         typeof input.requestId !== "string" || !uuid.test(input.requestId) ||
@@ -524,20 +569,115 @@ export class CoursewareOnlineEditingClient {
         input.bytes.length < 1 || input.bytes.length > COURSEWARE_ONLINE_MAX_SOURCE_BYTES ||
         typeof input.filename !== "string" || input.filename.length > 255 || !/^[^/\\\u0000-\u001f\u007f]+\.pptx$/iu.test(input.filename))
       throw new Error("COURSEWARE_ONLINE_INVALID_REQUEST");
-    const { requestId, expectedSourceRevision, sourceSha256, filename } = input;
     const bytes = Buffer.from(input.bytes);
     try { validateOfficeBytes(bytes, "pptx"); }
-    catch { throw new Error("COURSEWARE_ONLINE_INVALID_REQUEST"); }
-    if (createHash("sha256").update(bytes).digest("hex") !== sourceSha256) throw new Error("COURSEWARE_ONLINE_INVALID_REQUEST");
-    const body = new FormData();
-    body.set("requestId", requestId);
-    if (expectedSourceRevision !== undefined) body.set("expectedSourceRevision", expectedSourceRevision);
-    body.set("sourceSha256", sourceSha256);
-    body.set("source", new Blob([new Uint8Array(bytes)], { type: "application/vnd.openxmlformats-officedocument.presentationml.presentation" }), filename);
-    const value = sourceVersion(await this.request(path, this.principal(), signal, body), projectId);
-    if (value.requestId !== requestId || value.source.sha256 !== sourceSha256 || value.byteLength !== bytes.length ||
-        value.sessionEpoch !== null || value.callbackId !== null) throw invalid();
-    return value;
+    catch { throw invalidRequest(); }
+    if (createHash("sha256").update(bytes).digest("hex") !== input.sourceSha256) throw invalidRequest();
+    const principal = this.principal();
+    return this.uploadDirectSource(projectId, input, bytes.length, [createHash("md5").update(bytes).digest("base64")],
+      async () => bytes, () => { this.assertCurrent(principal); signal?.throwIfAborted(); }, principal, signal);
+  }
+
+  /** Resume the same upload from its immutable local revision and existing request ID. */
+  async uploadSourceFile(projectId: string, input: Omit<CoursewareOnlineUploadInput, "bytes" | "filename"> & {
+    filePath: string; byteLength: number;
+  }, signal?: AbortSignal): Promise<CoursewareOnlineSourceVersion> {
+    const { requestId, expectedSourceRevision, sourceSha256, filePath, byteLength } = input;
+    if (!uuid.test(requestId) || (expectedSourceRevision !== undefined && !uuid.test(expectedSourceRevision)) ||
+        !sha256.test(sourceSha256) || !Number.isSafeInteger(byteLength) ||
+        byteLength <= COURSEWARE_ONLINE_MAX_SOURCE_BYTES || byteLength > COURSEWARE_MAX_TEAM_PPTX_BYTES) throw invalidRequest();
+    const principal = this.principal();
+    const file = await fs.open(filePath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      const initial = await file.stat({ bigint: true });
+      if (!initial.isFile() || initial.size !== BigInt(byteLength)) throw invalidRequest();
+      const assertPinned = async () => {
+        const current = await file.stat({ bigint: true });
+        this.assertCurrent(principal);
+        signal?.throwIfAborted();
+        if (current.size !== initial.size || current.mtimeNs !== initial.mtimeNs || current.ctimeNs !== initial.ctimeNs)
+          throw new Error("COURSEWARE_ONLINE_SOURCE_CHANGED");
+      };
+      await validatePptxFile(filePath).catch(() => { throw invalidRequest(); });
+      const readPart = async (number: number) => {
+        const offset = (number - 1) * COURSEWARE_TEAM_UPLOAD_PART_BYTES;
+        const bytes = Buffer.alloc(Math.min(COURSEWARE_TEAM_UPLOAD_PART_BYTES, byteLength - offset));
+        for (let filled = 0; filled < bytes.length;) {
+          signal?.throwIfAborted();
+          const result = await file.read(bytes, filled, bytes.length - filled, offset + filled);
+          if (!result.bytesRead) throw invalidRequest();
+          filled += result.bytesRead;
+        }
+        return bytes;
+      };
+      const hash = createHash("sha256");
+      const partMd5: string[] = [];
+      const count = Math.ceil(byteLength / COURSEWARE_TEAM_UPLOAD_PART_BYTES);
+      for (let number = 1; number <= count; number++) {
+        const bytes = await readPart(number);
+        hash.update(bytes);
+        partMd5.push(createHash("md5").update(bytes).digest("base64"));
+      }
+      await assertPinned();
+      if (hash.digest("hex") !== sourceSha256) throw invalidRequest();
+      return await this.uploadDirectSource(projectId, input, byteLength, partMd5, readPart, assertPinned, principal, signal);
+    } finally {
+      await file.close();
+    }
+  }
+
+  private async uploadDirectSource(projectId: string, input: Pick<CoursewareOnlineUploadInput, "requestId" | "expectedSourceRevision" | "sourceSha256">,
+    byteLength: number, partMd5: string[], readPart: (number: number) => Promise<Buffer<ArrayBuffer>>, assertPinned: () => void | Promise<void>,
+    principal: ReturnType<CoursewareOnlineEditingClient["principal"]>, signal?: AbortSignal): Promise<CoursewareOnlineSourceVersion> {
+    const { requestId, expectedSourceRevision, sourceSha256 } = input;
+    const base = `${this.projectPath(projectId)}/sources/multipart`;
+    const verifyVersion = (value: unknown) => {
+      const version = sourceVersion(value, projectId);
+      if (version.requestId !== requestId || version.source.sha256 !== sourceSha256 ||
+          version.byteLength !== byteLength || version.sessionEpoch !== null || version.callbackId !== null) throw invalid();
+      return version;
+    };
+    const plan = await this.request(base, principal, signal, {
+      requestId, expectedSourceRevision, sourceSha256, byteLength, partMd5,
+    }, { maxResponseBytes: 600 * 1024 });
+    if (!exact(plan, ["version", "parts"]) || !Array.isArray(plan.parts) || plan.parts.length > partMd5.length) throw invalid();
+    if (plan.version !== null) {
+      if (plan.parts.length) throw invalid();
+      return verifyVersion(plan.version);
+    }
+    const multipart = byteLength > COURSEWARE_ONLINE_MAX_SOURCE_BYTES;
+    const pending = new Map<number, string>();
+    for (const part of plan.parts) {
+      if (!exact(part, ["partNumber", "url"]) || typeof part.partNumber !== "number" ||
+          !Number.isInteger(part.partNumber) || part.partNumber < 1 || part.partNumber > partMd5.length ||
+          pending.has(part.partNumber)) throw invalid();
+      const url = officeArchiveUrl(part.url);
+      const query = new URL(url).searchParams;
+      if (multipart && (query.get("partNumber") !== String(part.partNumber) || !query.get("uploadId"))) throw invalid();
+      pending.set(part.partNumber, url);
+    }
+    for (const [number, url] of pending) {
+      const bytes = await readPart(number);
+      const checksum = partMd5[number - 1]!;
+      if (createHash("md5").update(bytes).digest("base64") !== checksum) throw new Error("COURSEWARE_ONLINE_SOURCE_CHANGED");
+      await assertPinned();
+      const cancellation = AbortSignal.any([AbortSignal.timeout(multipart ? 180_000 : 420_000), ...(signal ? [signal] : [])]);
+      const headers: Record<string, string> = { "Content-MD5": checksum };
+      if (!multipart) {
+        headers["Content-Type"] = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+        headers["x-oss-object-acl"] = "private";
+        headers["x-oss-forbid-overwrite"] = "true";
+        headers["x-oss-meta-source-sha256"] = sourceSha256;
+      }
+      const response = await this.options.fetch(url, { method: "PUT", body: bytes, headers,
+        cache: "no-store", credentials: "omit", redirect: "error", signal: cancellation })
+        .catch(() => { throw new Error("COURSEWARE_ONLINE_SOURCE_PART_UPLOAD_FAILED"); });
+      await response.body?.cancel().catch(() => {});
+      if (!response.ok) throw new Error(`COURSEWARE_ONLINE_SOURCE_PART_HTTP_${response.status}`);
+    }
+    await assertPinned();
+    return verifyVersion(await this.request(`${base}/${requestId}/complete`, principal, signal, undefined,
+      { method: "POST", timeoutMs: 260_000 }));
   }
 
   /** Explicit owner action. A lost response requires reading current(), never automatic POST replay. */
@@ -572,7 +712,14 @@ export class CoursewareOnlineEditingClient {
     const current = session(await this.request(this.path(projectId), principal, signal), projectId);
     if (!current.active) throw new Error("COURSEWARE_ONLINE_SESSION_INACTIVE");
     const value = await this.request(`${this.path(projectId)}/${current.epoch}/editor-config`, principal, signal, clientId === undefined ? {} : { clientId });
-    return launch(value, current, principal, clientId);
+    return launch(value, projectId, principal, clientId, current);
+  }
+
+  async open(projectId: string, signal?: AbortSignal, clientId?: string): Promise<CoursewareOnlineLaunch> {
+    if (clientId !== undefined && !uuid.test(clientId)) throw invalidRequest();
+    const principal = this.principal();
+    const value = await this.request(`${this.path(projectId)}/open`, principal, signal, clientId === undefined ? {} : { clientId });
+    return launch(value, projectId, principal, clientId);
   }
 
   async currentNativeBarrier(projectId: string, sessionEpoch: number, signal?: AbortSignal): Promise<CoursewareOnlineNativeBarrier | null> {
@@ -672,8 +819,8 @@ export class CoursewareOnlineEditingClient {
     if (this.options.getPrincipal() !== principal) throw new Error("COURSEWARE_ONLINE_AUTH_CHANGED");
   }
   private async request(path: string, principal: Principal, signal?: AbortSignal, body?: object,
-    options: { method?: "POST" | "PUT" | "DELETE"; maxResponseBytes?: number; allowNull?: boolean } = {}): Promise<unknown> {
-    const cancellation = AbortSignal.any([AbortSignal.timeout(30_000), ...(signal ? [signal] : [])]);
+    options: { method?: "POST" | "PUT" | "DELETE"; maxResponseBytes?: number; allowNull?: boolean; timeoutMs?: number } = {}): Promise<unknown> {
+    const cancellation = AbortSignal.any([AbortSignal.timeout(options.timeoutMs ?? 30_000), ...(signal ? [signal] : [])]);
     cancellation.throwIfAborted();
     const token = await this.options.resolveAccessToken();
     this.assertCurrent(principal);

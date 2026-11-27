@@ -1,11 +1,12 @@
 import { imageRequest, mediaQuote, mediaTask as task, taskRef, type MediaQuote, type MediaTasks } from "./courseware-media-contracts";
 import { CoursewareMediaTransport, mediaEnvelope as envelope, mediaSubmissionPath as submissionPath, type CoursewareMediaOptions } from "./courseware-media-transport";
-import { createHash } from "node:crypto";
+import { open, rm } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
 import { CoursewareLocalMedia } from "./courseware-local-media";
 import { CoursewareMusicMediaClient } from "./courseware-music-media";
 import { CoursewareVideoMediaClient } from "./courseware-video-media";
 import { CoursewareMagicLayersMedia } from "./courseware-magic-layers-media";
-import { COURSEWARE_MAX_MEDIA_ASSET_BYTES, isCoursewareTeamAssetRef, isCoursewareTeamMember, isCoursewareTeamProject, type CoursewareTaskRef, type CoursewareTeamAssetRef, type CoursewareTeamMember, type CoursewareTeamProject } from "@pi-desktop/shared";
+import { COURSEWARE_MAX_MEDIA_ASSET_BYTES, COURSEWARE_MAX_SOURCE_PPTX_BYTES, COURSEWARE_MAX_TEAM_PPTX_BYTES, COURSEWARE_TEAM_UPLOAD_PART_BYTES, isCoursewareTeamAssetRef, isCoursewareTeamMember, isCoursewareTeamProject, type CoursewareTaskRef, type CoursewareTeamAssetRef, type CoursewareTeamMember, type CoursewareTeamProject } from "@pi-desktop/shared";
 
 export type CoursewareTtsRequest = { kind: "tts"; model: string; input: string; voice?: string | null };
 export type CoursewareTtsQuote = MediaQuote<"tts">;
@@ -20,7 +21,8 @@ export type CoursewareTeamFixedPlayback = {
     manifestSha256: string; files: Array<{ file: CoursewareTeamFixedFile; downloadUrl: string }>; expiresAt: string };
 };
 export type CoursewareBuildUpload = { manifestHash: string; manifestBytes: Uint8Array;
-  files: Array<{ path: string; sha256: string; bytes: Uint8Array }> };
+  files: Array<{ path: string; sha256: string; bytes: Uint8Array }>;
+  direct?: Array<{ path: string; byteLength: number; md5: string; mimeType: string; partMd5: string[]; body: Blob }> };
 export type CoursewareFixedShareSelection = { projectId: string; snapshotId: string; buildId: string;
   manifestSha256: string; teamProjectId: string; channel: "shared" | "formal" };
 export type CoursewareTtsTask = MediaTasks["tts"];
@@ -61,7 +63,7 @@ function teamPlayback(value: unknown, projectId: string, channel: string): Cours
       typeof value.fixedBuild.manifestSha256 !== "string" || !/^[a-f0-9]{64}$/u.test(value.fixedBuild.manifestSha256) || !Array.isArray(value.fixedBuild.files) ||
       value.fixedBuild.files.length < 4 || value.fixedBuild.files.length > 4097 || typeof value.fixedBuild.expiresAt !== "string" ||
       !Number.isFinite(Date.parse(value.fixedBuild.expiresAt)) || Date.parse(value.fixedBuild.expiresAt) <= Date.now() ||
-      Date.parse(value.fixedBuild.expiresAt) > Date.now() + 5 * 60_000) throw invalid();
+      Date.parse(value.fixedBuild.expiresAt) > Date.now() + 60 * 60_000 + 10_000) throw invalid();
   const files = value.fixedBuild.files;
   const paths = new Set<string>();
   for (const entry of files) {
@@ -69,10 +71,10 @@ function teamPlayback(value: unknown, projectId: string, channel: string): Cours
         typeof entry.file.path !== "string" || !( ["manifest.json", "package.json", "report.json", "source.pptx"].includes(entry.file.path) || teamAssetPath.test(entry.file.path)) ||
         paths.has(entry.file.path) || typeof entry.file.sha256 !== "string" || !/^[a-f0-9]{64}$/u.test(entry.file.sha256) ||
         typeof entry.file.mimeType !== "string" || entry.file.mimeType.length > 128 ||
-        !integer(entry.file.byteLength, 256 * 1024 * 1024) ||
+        !integer(entry.file.byteLength, COURSEWARE_MAX_TEAM_PPTX_BYTES) ||
         (entry.file.path !== "manifest.json" && entry.file.byteLength < 1) || typeof entry.downloadUrl !== "string") throw invalid();
     const limit = entry.file.path === "manifest.json" ? 1024 * 1024 : entry.file.path === "package.json" ? 64 * 1024 * 1024 :
-      entry.file.path === "report.json" ? 2 * 1024 * 1024 : entry.file.path === "source.pptx" ? 20 * 1024 * 1024 : 256 * 1024 * 1024;
+      entry.file.path === "report.json" ? 2 * 1024 * 1024 : entry.file.path === "source.pptx" || entry.file.mimeType.startsWith("video/") ? COURSEWARE_MAX_TEAM_PPTX_BYTES : 256 * 1024 * 1024;
     if (entry.file.byteLength > limit) throw invalid();
     const expectedMime = entry.file.path === "source.pptx" ? "application/vnd.openxmlformats-officedocument.presentationml.presentation" :
       ["manifest.json", "package.json", "report.json"].includes(entry.file.path) ? "application/json" : null;
@@ -85,7 +87,8 @@ function teamPlayback(value: unknown, projectId: string, channel: string): Cours
   if (!["manifest.json", "package.json", "report.json", "source.pptx"].every((path) => paths.has(path)) ||
       files.find((entry) => entry.file.path === "manifest.json")?.file.sha256 !== value.fixedBuild.manifestSha256 ||
       files.find((entry) => entry.file.path === "package.json")?.file.sha256 !== value.pointer.buildId ||
-      files.filter((entry) => teamAssetPath.test(entry.file.path)).reduce((sum, entry) => sum + entry.file.byteLength, 0) > 256 * 1024 * 1024) throw invalid();
+      files.reduce((sum, entry) => sum + entry.file.byteLength, 0) > 3 * COURSEWARE_MAX_TEAM_PPTX_BYTES ||
+      files.filter(({ file }) => teamAssetPath.test(file.path) && !file.mimeType.startsWith("video/")).reduce((sum, entry) => sum + entry.file.byteLength, 0) > 256 * 1024 * 1024) throw invalid();
   return structuredClone(value) as CoursewareTeamFixedPlayback;
 }
 
@@ -364,13 +367,16 @@ export class CoursewareMediaClient extends CoursewareMediaTransport {
   }
 
   async getTeamProjects(signal?: AbortSignal): Promise<CoursewareTeamProject[]> {
-    const value = await this.json("/courseware/team/projects?includeTitle=true&includeGroups=true", this.principal(), signal);
+    const value = await this.json("/courseware/team/projects?includeTitle=true&includeGroups=true&includeTeachingReady=true", this.principal(), signal);
     if (!Array.isArray(value) || value.length > 1000 || !value.every(isCoursewareTeamProject)) throw invalid();
     return structuredClone(value);
   }
 
   async coursewareGroups(input: unknown): Promise<unknown> {
     const root = "/courseware/team/groups";
+    const invitePage = this.baseUrl + root + "/invite";
+    const validInviteToken = (token: unknown): token is string =>
+      typeof token === "string" && /^[A-Za-z0-9_-]{43}$/u.test(token);
     const invalidRequest = () => new Error("COURSEWARE_INVALID_GROUP_REQUEST");
     if (!record(input)) throw invalidRequest();
     const principal = this.principal();
@@ -398,11 +404,36 @@ export class CoursewareMediaClient extends CoursewareMediaTransport {
       if (!uuid(input.groupId)) throw invalidRequest();
       return write(`${root}/${input.groupId}/name`, "PUT", { name });
     }
+    if (input.action === "previewInvitation" || input.action === "acceptInvitation") {
+      const link = typeof input.link === "string" ? input.link.trim() : "";
+      if (!link.startsWith(invitePage + "#")) throw new Error("GROUP_INVITATION_INVALID");
+      const token = link.slice(invitePage.length + 1);
+      if (!validInviteToken(token)) throw new Error("GROUP_INVITATION_INVALID");
+      const action = input.action === "previewInvitation" ? "preview" : "accept";
+      try {
+        return await send(`${root}/invitations/${action}`, (value) =>
+          exact(value, ["groupId", "name"]) && uuid(value.groupId) &&
+          typeof value.name === "string" && value.name.length > 0 && value.name.length <= 120,
+        { method: "POST", body: JSON.stringify({ token }) });
+      } catch (error) {
+        if (error instanceof Error && error.message === "COURSEWARE_MEDIA_PLATFORM_46109") {
+          throw new Error("GROUP_INVITATION_INVALID");
+        }
+        throw error;
+      }
+    }
     if (!uuid(input.groupId)) throw invalidRequest();
     const group = `${root}/${input.groupId}`;
     switch (input.action) {
       case "members":
         return send(`${group}/members`, (value) => boundedArray(value, 1000, namedGroupMember));
+      case "createInvitation": {
+        const value = await send(`${group}/invitation`, (value) => exact(value, ["token"]) && validInviteToken(value.token),
+          { method: "POST" }) as { token: string };
+        return { link: invitePage + "#" + value.token };
+      }
+      case "revokeInvitation":
+        return write(`${group}/invitation`, "DELETE");
       case "search": {
         const query = typeof input.query === "string" ? input.query.trim() : "";
         if (!query || query.length > 80) throw invalidRequest();
@@ -500,19 +531,67 @@ export class CoursewareMediaClient extends CoursewareMediaTransport {
   }
 
   async uploadAndPublishFixedBuild(projectId: string, snapshotId: string, buildId: string,
-    upload: CoursewareBuildUpload, channel: "shared" | "formal" = "shared", signal?: AbortSignal, intentId?: string): Promise<void> {
+    upload: CoursewareBuildUpload, channel: "shared" | "formal" = "shared", signal?: AbortSignal, intentId?: string, beforePublish?: () => Promise<void>): Promise<void> {
     if (channel !== "shared" && channel !== "formal") throw new Error("COURSEWARE_MEDIA_INVALID_TEAM_CHANNEL");
     if (intentId !== undefined && !teamProjectId.test(intentId)) throw new Error("COURSEWARE_MEDIA_INVALID_TEAM_BUILD");
     if (!teamProjectId.test(projectId) || !id(snapshotId) || !/^[a-f0-9]{64}$/u.test(buildId) ||
-        !/^[a-f0-9]{64}$/u.test(upload.manifestHash) || !upload.files.length || upload.files.length > 4096) throw new Error("COURSEWARE_MEDIA_INVALID_TEAM_BUILD");
+        !/^[a-f0-9]{64}$/u.test(upload.manifestHash) || (!upload.files.length && !upload.direct?.length) ||
+        upload.files.length > 4096 || (upload.direct?.length ?? 0) > 4097) throw new Error("COURSEWARE_MEDIA_INVALID_TEAM_BUILD");
     const principal = this.principal();
-    const form = new FormData();
-    form.append("manifest", new Blob([Buffer.from(upload.manifestBytes)], { type: "application/json" }), "manifest.json");
-    for (const file of upload.files) form.append("files", new Blob([Buffer.from(file.bytes)], { type: file.path === "source.pptx" ?
-      "application/vnd.openxmlformats-officedocument.presentationml.presentation" : "application/octet-stream" }), file.path);
-    const query = new URLSearchParams({ buildId, snapshotId, manifestSha256: upload.manifestHash });
-    const stored = await this.json(`/courseware/team/projects/${projectId}/fixed-builds?${query}`, principal, signal,
-      { method: "POST", body: form }, 10 * 60_000);
+    let stored: unknown;
+    if (upload.direct?.length) {
+      const path = `/courseware/team/projects/${projectId}/fixed-builds/direct`;
+      const body = JSON.stringify({ requestId: intentId ?? randomUUID(), buildId, snapshotId, manifestSha256: upload.manifestHash,
+        files: upload.direct.map(({ path, byteLength, md5, mimeType, partMd5 }) => ({ path, byteLength, md5, mimeType, partMd5 })) });
+      const response = await this.receive(path, principal, signal, 8 * 1024 * 1024, { method: "POST", body }, "application/json");
+      if (response.mime !== "application/json") throw invalid();
+      const grants = envelope(response.bytes);
+      const maxGrants = upload.direct.reduce((total, file) => total + Math.max(1, file.partMd5.length), 0);
+      if (!Array.isArray(grants) || grants.length > maxGrants) throw invalid();
+      const files = new Map(upload.direct.map((file) => [file.path, file]));
+      const cancellation = AbortSignal.any([AbortSignal.timeout(55 * 60_000), ...(signal ? [signal] : [])]);
+      const seen = new Set<string>();
+      for (const grant of grants) {
+        if (!exact(grant, ["path", "url", "partNumber"]) || typeof grant.path !== "string" || typeof grant.url !== "string") throw invalid();
+        const file = files.get(grant.path);
+        const url = new URL(grant.url);
+        if (!file || url.protocol !== "https:" || !url.hostname.endsWith(".aliyuncs.com") || url.username || url.password || url.port || !url.search) throw invalid();
+        const number = grant.partNumber;
+        const key = `${grant.path}:${number}`;
+        if (seen.has(key)) throw invalid();
+        seen.add(key);
+        const headers: Record<string, string> = {};
+        let slice: Blob;
+        if (number === null) {
+          if (file.partMd5.length) throw invalid();
+          headers["Content-Type"] = file.mimeType;
+          headers["Content-MD5"] = file.md5;
+          headers["x-oss-object-acl"] = "private";
+          headers["x-oss-forbid-overwrite"] = "true";
+          slice = file.body;
+        } else {
+          if (!integer(number, file.partMd5.length) || number < 1 ||
+              url.searchParams.get("partNumber") !== String(number) || !url.searchParams.get("uploadId")) throw invalid();
+          headers["Content-MD5"] = file.partMd5[number - 1];
+          slice = file.body.slice((number - 1) * COURSEWARE_TEAM_UPLOAD_PART_BYTES, number * COURSEWARE_TEAM_UPLOAD_PART_BYTES);
+        }
+        const bytes = number === null ? slice : new Uint8Array(await slice.arrayBuffer());
+        this.assertPrincipal(principal);
+        const put = await this.options.fetch(url, { method: "PUT", body: bytes, credentials: "omit", redirect: "error",
+          signal: cancellation, headers });
+        await put.body?.cancel();
+        if (!put.ok) throw new Error(`COURSEWARE_MEDIA_HTTP_${put.status}`);
+      }
+      stored = await this.json(`${path}/complete`, principal, signal, { method: "POST", body }, 20 * 60_000);
+    } else {
+      const form = new FormData();
+      form.append("manifest", new Blob([Buffer.from(upload.manifestBytes)], { type: "application/json" }), "manifest.json");
+      for (const file of upload.files) form.append("files", new Blob([Buffer.from(file.bytes)], { type: file.path === "source.pptx" ?
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation" : "application/octet-stream" }), file.path);
+      const query = new URLSearchParams({ buildId, snapshotId, manifestSha256: upload.manifestHash });
+      stored = await this.json(`/courseware/team/projects/${projectId}/fixed-builds?${query}`, principal, signal,
+        { method: "POST", body: form }, 10 * 60_000);
+    }
     if (!exact(stored, ["buildId", "snapshotId", "packageSha256"]) || stored.buildId !== buildId ||
         stored.snapshotId !== snapshotId || stored.packageSha256 !== buildId) throw invalid();
     const pointer = await this.json(`/courseware/team/projects/${projectId}/publish/${channel}`, principal, signal);
@@ -529,6 +608,7 @@ export class CoursewareMediaClient extends CoursewareMediaTransport {
       this.assertPrincipal(principal);
       return;
     }
+    await beforePublish?.();
     const published = await this.json(`/courseware/team/projects/${projectId}/publish`, principal, signal,
       { method: "POST", body: JSON.stringify({ channel, buildId, expectedVersion: pointer.version, ...(intentId ? { intentId } : {}) }) });
     if (!exact(published, ["projectId", "channel", "buildId", "snapshotId", "packageSha256", "version"]) ||
@@ -581,7 +661,7 @@ export class CoursewareMediaClient extends CoursewareMediaTransport {
     this.assertPrincipal(principal);
   }
 
-  async downloadTeamFixedFile(playback: CoursewareTeamFixedPlayback, path: string, signal?: AbortSignal): Promise<Buffer> {
+  async downloadTeamFixedFile(playback: CoursewareTeamFixedPlayback, path: string, signal?: AbortSignal, destination?: string): Promise<Buffer> {
     if (!playback || this.teamPlaybackOwners.get(playback) !== this.options.getPrincipal()) throw new Error("COURSEWARE_MEDIA_AUTH_CHANGED");
     if (typeof path !== "string" || !/^(manifest\.json|package\.json|report\.json|source\.pptx|assets\/[a-f0-9]{64}\.[a-z0-9]{1,16})$/u.test(path)) throw new Error("COURSEWARE_MEDIA_INVALID_TEAM_FILE");
     let selected = this.teamPlaybackRefreshes.get(playback) ?? playback;
@@ -601,7 +681,8 @@ export class CoursewareMediaClient extends CoursewareMediaTransport {
     if (!entry || Date.parse(selected.fixedBuild.expiresAt) <= Date.now()) throw new Error("COURSEWARE_MEDIA_TEAM_PLAYBACK_EXPIRED");
     const principal = this.options.getPrincipal();
     if (!principal || this.teamPlaybackOwners.get(playback) !== principal) throw new Error("COURSEWARE_MEDIA_AUTH_CHANGED");
-    const cancellation = AbortSignal.any([AbortSignal.timeout(30_000), ...(signal ? [signal] : [])]);
+    if (!destination && entry.file.byteLength > 256 * 1024 * 1024) throw invalid();
+    const cancellation = AbortSignal.any([AbortSignal.timeout(destination ? 15 * 60_000 : 30_000), ...(signal ? [signal] : [])]);
     cancellation.throwIfAborted();
     let response: Response;
     while (true) {
@@ -631,26 +712,37 @@ export class CoursewareMediaClient extends CoursewareMediaTransport {
     const reader = response.body?.getReader();
     if (!reader) throw invalid();
     const chunks: Buffer[] = [];
+    const hash = createHash("sha256");
     let size = 0;
+    let file: Awaited<ReturnType<typeof open>> | undefined;
+    let success = false;
     try {
+      if (destination) file = await open(destination, "wx", 0o600);
       const length = response.headers.get("content-length");
       if (length !== null && (!/^\d+$/u.test(length) || Number(length) !== entry.file.byteLength)) throw new Error("COURSEWARE_MEDIA_ASSET_INTEGRITY_ERROR");
       while (true) {
         const next = await reader.read();
         cancellation.throwIfAborted();
+        this.assertPrincipal(principal);
         if (next.done) break;
         size += next.value.byteLength;
         if (size > entry.file.byteLength) throw new Error("COURSEWARE_MEDIA_RESPONSE_TOO_LARGE");
-        chunks.push(Buffer.from(next.value));
+        hash.update(next.value);
+        if (file) await file.writeFile(next.value);
+        else chunks.push(Buffer.from(next.value));
       }
+      if (size !== entry.file.byteLength || hash.digest("hex") !== entry.file.sha256) throw new Error("COURSEWARE_MEDIA_ASSET_INTEGRITY_ERROR");
+      this.assertPrincipal(principal);
+      success = true;
+      return Buffer.concat(chunks);
     } finally {
       try { await reader.cancel(); } catch { /* Keep the original read failure. */ }
       reader.releaseLock();
+      if (file) {
+        await file.close();
+        if (!success && destination) await rm(destination, { force: true });
+      }
     }
-    const bytes = Buffer.concat(chunks, size);
-    if (bytes.length !== entry.file.byteLength || createHash("sha256").update(bytes).digest("hex") !== entry.file.sha256) throw new Error("COURSEWARE_MEDIA_ASSET_INTEGRITY_ERROR");
-    if (this.options.getPrincipal() !== principal) throw new Error("COURSEWARE_MEDIA_AUTH_CHANGED");
-    return bytes;
   }
 
   async downloadTeamAsset(reference: CoursewareTeamAssetRef, signal?: AbortSignal): Promise<{ reference: CoursewareTeamAssetRef; bytes: Buffer }> {

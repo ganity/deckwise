@@ -297,6 +297,12 @@
   gap: var(--ds-work-panel-control-gap);
 }
 
+.work-panel-actions .work-panel-team {
+  height: var(--ds-work-panel-toggle-size);
+  padding: 0 8px;
+  white-space: nowrap;
+}
+
 .work-panel-subagent-back {
   display: inline-flex;
   width: 28px;
@@ -848,18 +854,24 @@
   font-size: var(--text-2xs);
 }
 
-.team-projects-tab { display: flex; min-height: 0; height: 100%; flex-direction: column; gap: 12px; padding: 14px; overflow: auto; color: var(--ds-text-secondary); }
+.team-projects-tab { display: flex; min-height: 0; height: 100%; flex-direction: column; gap: 12px; padding: 14px; overflow: auto; color: var(--ds-text-secondary); container-type: inline-size; }
 .team-projects-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding-bottom: 10px; border-bottom: 1px solid var(--ds-border-subtle); }
 .team-projects-header h2 { margin: 0; color: var(--ds-text-primary); font-size: var(--text-md); }
 .team-projects-header p { margin: 4px 0 0; font-size: var(--text-xs); }
-.team-projects-list { display: grid; gap: 6px; }
-.team-project-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; padding: 10px; border: 1px solid var(--ds-border-subtle); border-radius: var(--radius-sm); }
+.team-projects-list { display: grid; gap: 10px; }
+.team-project-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 12px; border: 1px solid var(--ds-border-subtle); border-radius: var(--radius-md); background: var(--ds-bg-elevated-opaque); }
+.team-project-heading { display: flex; min-width: 0; align-items: flex-start; justify-content: space-between; gap: 10px; }
 .team-project-main { display: grid; min-width: 0; gap: 3px; }
-.team-project-main strong { overflow: hidden; color: var(--ds-text-primary); font-size: var(--text-sm); text-overflow: ellipsis; white-space: nowrap; }
-.team-project-main span { color: var(--ds-text-muted); font-size: var(--text-xs); }
-.team-project-role { align-self: start; color: var(--ds-text-primary); font-size: var(--text-xs); }
-.team-project-play { grid-column: 1 / -1; justify-self: start; }
-.team-project-members { grid-column: 1 / -1; min-width: 0; }
+.team-project-main strong { color: var(--ds-text-primary); font-size: var(--text-sm); overflow-wrap: anywhere; }
+.team-project-main span { color: var(--ds-text-muted); font-size: var(--text-xs); overflow-wrap: anywhere; }
+.team-project-role { flex: 0 0 auto; align-self: start; padding: 3px 8px; border-radius: var(--radius-full); background: var(--ds-bg-hover); color: var(--ds-text-secondary); font-size: var(--text-xs); }
+.team-project-actions, .team-project-prepare-actions, .team-project-playback { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.team-project-actions .btn { min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.team-project-playback { padding-top: 8px; border-top: 1px solid var(--ds-border-subtle); }
+.team-project-playback select { max-width: 100%; padding: 6px 8px; border: 1px solid var(--ds-border-subtle); border-radius: var(--radius-sm); color: var(--ds-text-primary); background: var(--ds-bg-secondary); font-size: var(--text-xs); }
+.team-project-row > p { margin: 0; font-size: var(--text-xs); line-height: var(--leading-relaxed); }
+.team-project-play-message { overflow-wrap: anywhere; }
+.team-project-members { min-width: 0; }
 .team-project-member-form { display: grid; gap: 8px; margin-top: 8px; }
 .team-project-member-form p { margin: 0; }
 .team-project-member-search, .team-project-member-actions { display: flex; align-items: end; flex-wrap: wrap; gap: 8px; }
@@ -895,6 +907,10 @@
 .team-project-preparation code { white-space: normal; overflow-wrap: anywhere; }
 .team-project-preparation label { display: flex; align-items: flex-start; gap: 6px; }
 .team-project-preparation input { flex-shrink: 0; margin-top: 3px; }
+@container (max-width: 390px) {
+  .team-projects-header { flex-direction: column; }
+  .team-projects-header > div:last-child { justify-content: flex-start; }
+}
 
 /* DeckWise PPT generation surface. It stays deliberately compact so the
    existing PI-Desktop dock remains the dominant shell. */
@@ -1287,6 +1303,7 @@
 .courseware-online-teaching h3 { margin-top: 0; color: var(--ds-text-primary); }
 .courseware-online-teaching select, .courseware-online-teaching input { display: block; width: 100%; box-sizing: border-box; padding: 6px; color: var(--ds-text-primary); background: var(--ds-bg-primary); border: 1px solid var(--ds-border-subtle); border-radius: var(--radius-sm); font: inherit; }
 .courseware-online-teaching-discard { min-width: 0; padding: 10px; overflow-wrap: anywhere; color: var(--ds-text-primary); background: var(--ds-bg-secondary); border: 1px solid var(--ds-border-subtle); }
+.courseware-online-join-error { margin: 12px; padding: 10px 12px; border: 1px solid var(--ds-border-subtle); border-radius: var(--radius-sm); background: var(--ds-bg-secondary); color: var(--ds-text-primary); font-size: var(--text-sm); line-height: var(--leading-relaxed); }
 .courseware-online-teaching-discard button { margin: 4px 6px 4px 0; }
 @container (max-width: 680px) {
   .ppt-editor-body { flex-direction: column; }

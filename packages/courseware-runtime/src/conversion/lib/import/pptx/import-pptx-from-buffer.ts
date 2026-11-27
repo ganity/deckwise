@@ -355,6 +355,13 @@ type PagePreviewRenderer = (input: {
 
 interface PptxImportMediaContext {
   assetRegistry?: PptxImportAssetSink;
+  readEmbeddedImage?: (path: string) => Promise<Uint8Array | undefined>;
+  resolveEmbeddedMedia?: (
+    path: string,
+    kind: 'video' | 'audio',
+    mimeType: string,
+    ext?: string,
+  ) => Promise<string | undefined>;
   resolveExternalMedia?: (target: string) => Promise<ExternalMediaResolution>;
   warnings: ImportWarning[];
   warningKeys: Set<string>;
@@ -372,6 +379,8 @@ export async function importPptxFromBuffer(params: {
   fileName: string;
   narrationMode?: 'original' | 'light_rewrite' | 'generated';
   assetSink?: PptxImportAssetSink;
+  readEmbeddedImage?: PptxImportMediaContext['readEmbeddedImage'];
+  resolveEmbeddedMedia?: PptxImportMediaContext['resolveEmbeddedMedia'];
   renderPagePreviews?: PagePreviewRenderer;
   packageType?: 'zip';
   signal?: AbortSignal;
@@ -383,6 +392,8 @@ export async function importPptxFromBuffer(params: {
   }
   const mediaContext: PptxImportMediaContext = {
     assetRegistry: params.assetSink,
+    readEmbeddedImage: params.readEmbeddedImage,
+    resolveEmbeddedMedia: params.resolveEmbeddedMedia,
     warnings: [],
     warningKeys: new Set<string>(),
   };
@@ -519,7 +530,12 @@ async function prepareAndParsePptxBuffer(params: {
   );
   const parseStartedAt = Date.now();
   // shortcut: synchronous parser work cannot be interrupted; use an isolated process for hard cancellation.
-  const recovered = await parsePptxWithRecovery(parserArrayBuffer, arrayBuffer, params.fileName);
+  const recovered = await parsePptxWithRecovery(
+    parserArrayBuffer,
+    arrayBuffer,
+    params.fileName,
+    params.mediaContext.readEmbeddedImage ? params.mediaContext : undefined,
+  );
   throwIfAborted(params.signal);
   const parseCompletedAt = Date.now();
   const parsed = recovered.parsed;
@@ -641,6 +657,7 @@ async function parsePptxWithRecovery(
   parserArrayBuffer: ArrayBuffer,
   originalArrayBuffer: ArrayBuffer,
   fileName: string,
+  mediaContext?: PptxImportMediaContext,
 ): Promise<PptxParseRecoveryResult> {
   const parse = await loadPptxParseFunction();
 
@@ -684,7 +701,7 @@ async function parsePptxWithRecovery(
     log.warn(`PPTX 未发现可清洗的异常结构，直接转入 OOXML fallback: file=${fileName}`);
   }
 
-  const fallback = await buildFallbackPptxFromZip(originalArrayBuffer, fileName);
+  const fallback = await buildFallbackPptxFromZip(originalArrayBuffer, fileName, mediaContext);
   const sanitizedWarnings: ImportWarning[] = sanitized.changed
     ? [
         {
@@ -762,7 +779,7 @@ async function collectEmbeddedParserMediaTargets(zip: JSZip): Promise<string[]> 
   return [...targets];
 }
 
-async function collectEmbeddedParserImageTargets(zip: JSZip): Promise<string[]> {
+export async function collectEmbeddedParserImageTargets(zip: JSZip): Promise<string[]> {
   const targets = new Set<string>();
   const slidePaths = extractSortedSlidePaths(zip);
   for (const slidePath of slidePaths) {
@@ -788,7 +805,7 @@ function isEmbeddedParserImageRelationship(type?: string): boolean {
   return /\/(image|hdphoto)$/i.test(type);
 }
 
-function buildSlimImagePlaceholder(target: string): Uint8Array | null {
+export function buildSlimImagePlaceholder(target: string): Uint8Array | null {
   const ext = normalizeMediaExtension(target)?.toLowerCase();
   if (ext === 'png' || ext === 'wdp') {
     return Uint8Array.from([
@@ -995,6 +1012,7 @@ function describeSanitizedPptxChanges(sanitized: {
 async function buildFallbackPptxFromZip(
   arrayBuffer: ArrayBuffer,
   fileName: string,
+  mediaContext?: PptxImportMediaContext,
 ): Promise<{
   title: string;
   deckSize: {
@@ -1012,56 +1030,64 @@ async function buildFallbackPptxFromZip(
   const slidePaths = extractSortedSlidePaths(zip);
   const targetHeight = targetHeightFromWidth(1000, deckSize.width, deckSize.height);
 
-  const pages = await Promise.all(
-    slidePaths.map(async (slidePath, index) => {
-      const slideXml = await readZipText(zip, slidePath);
-      const relationshipsXml = await readZipText(zip, getSlideRelsPath(slidePath));
-      const relationshipEntries = parseRelationshipEntries(relationshipsXml);
-      const layoutContext = await extractSlideLayoutContext(zip, slidePath, relationshipEntries);
-      const themeStyle = await extractSlideThemeStyleContext(zip, layoutContext);
-      const notes = await extractFallbackSlideNotes(zip, slidePath, relationshipEntries);
-      const background = slideXml
-        ? await extractSlideBackgroundWithLayoutFallback(
+  const parsePage = async (slidePath: string, index: number): Promise<SlidePageIR> => {
+    const slideXml = await readZipText(zip, slidePath);
+    const relationshipsXml = await readZipText(zip, getSlideRelsPath(slidePath));
+    const relationshipEntries = parseRelationshipEntries(relationshipsXml);
+    const layoutContext = await extractSlideLayoutContext(zip, slidePath, relationshipEntries);
+    const themeStyle = await extractSlideThemeStyleContext(zip, layoutContext);
+    const notes = await extractFallbackSlideNotes(zip, slidePath, relationshipEntries);
+    const background = slideXml
+      ? await extractSlideBackgroundWithLayoutFallback(
+          zip,
+          slidePath,
+          slideXml,
+          relationshipEntries,
+          deckSize,
+          mediaContext,
+        )
+      : undefined;
+    const elements = slideXml
+      ? [
+          ...(layoutContext
+            ? await extractSlideLayoutRenderableElements(
+                zip,
+                layoutContext,
+                deckSize,
+                mediaContext,
+                slideXml,
+                themeStyle,
+              )
+            : []),
+          ...(await extractFallbackRenderableElements(
             zip,
             slidePath,
             slideXml,
             relationshipEntries,
             deckSize,
-          )
-        : undefined;
-      const elements = slideXml
-        ? [
-            ...(layoutContext
-              ? await extractSlideLayoutRenderableElements(
-                  zip,
-                  layoutContext,
-                  deckSize,
-                  undefined,
-                  slideXml,
-                  themeStyle,
-                )
-              : []),
-            ...(await extractFallbackRenderableElements(
-              zip,
-              slidePath,
-              slideXml,
-              relationshipEntries,
-              deckSize,
-              undefined,
-              themeStyle,
-            )),
-          ]
-        : [];
-      return {
-        id: `page_${index + 1}`,
-        width: 1000,
-        height: targetHeight,
-        ...(notes ? { notes } : {}),
-        ...(background ? { background } : {}),
-        elements,
-      } satisfies SlidePageIR;
-    }),
-  );
+            mediaContext,
+            themeStyle,
+          )),
+        ]
+      : [];
+    return {
+      id: `page_${index + 1}`,
+      width: 1000,
+      height: targetHeight,
+      ...(notes ? { notes } : {}),
+      ...(background ? { background } : {}),
+      elements,
+    };
+  };
+
+  const pages: SlidePageIR[] = [];
+  if (mediaContext?.readEmbeddedImage) {
+    for (const [index, slidePath] of slidePaths.entries()) {
+      pages.push(await parsePage(slidePath, index));
+    }
+  } else {
+    pages.push(...await Promise.all(slidePaths.map(parsePage)));
+  }
 
   return {
     title: stripExtension(fileName),
@@ -7312,14 +7338,35 @@ async function mapFallbackMediaPictureNode(
   if (!mediaNode) return undefined;
 
   const mediaRel = relationships.get(mediaNode.relId);
-  const asset = await loadRelationshipAsset(zip, slidePath, mediaRel, mediaContext);
-  if (!asset) return undefined;
-
   const frame = extractFallbackNodeFrame(nodeXml, transform);
   if (!frame) return undefined;
 
-  const mediaKind = resolveFallbackMediaKind(mediaNode.kind, asset.mimeType);
-  if (!mediaKind) return undefined;
+  let src: string | undefined;
+  let ext: string | undefined;
+  let mediaKind: 'video' | 'audio' | undefined;
+  if (mediaContext?.resolveEmbeddedMedia && mediaRel?.target &&
+      mediaRel.targetMode?.toLowerCase() !== 'external') {
+    const assetPath = resolveZipTarget(slidePath, mediaRel.target);
+    const mimeType = guessMimeTypeFromPath(assetPath);
+    mediaKind = resolveFallbackMediaKind(mediaNode.kind, mimeType);
+    ext = normalizeMediaExtension(assetPath);
+    if (mediaKind) src = await mediaContext.resolveEmbeddedMedia(assetPath, mediaKind, mimeType, ext);
+  }
+  if (src === undefined) {
+    const asset = await loadRelationshipAsset(zip, slidePath, mediaRel, mediaContext);
+    if (!asset) return undefined;
+    mediaKind = resolveFallbackMediaKind(mediaNode.kind, asset.mimeType);
+    if (!mediaKind) return undefined;
+    ext = normalizeMediaExtension(asset.assetPath);
+    src = await externalizeZipMediaAsset(
+      asset.sourceKey,
+      asset.bytes,
+      asset.mimeType,
+      mediaKind,
+      mediaContext,
+      () => `data:${asset.mimeType};base64,${Buffer.from(asset.bytes).toString('base64')}`,
+    );
+  }
 
   const normalized = normalizeViewportRect({
     x: frame.x,
@@ -7337,15 +7384,6 @@ async function mapFallbackMediaPictureNode(
   const trimXml = firstTagXml(nodeXml, 'p14:trim');
   const trimStartMs = normalizeNumber(extractXmlAttr(trimXml ?? '', 'st'));
   const trimEndMs = normalizeNumber(extractXmlAttr(trimXml ?? '', 'end'));
-  const ext = normalizeMediaExtension(asset.assetPath);
-  const src = await externalizeZipMediaAsset(
-    asset.sourceKey,
-    asset.bytes,
-    asset.mimeType,
-    mediaKind,
-    mediaContext,
-    () => `data:${asset.mimeType};base64,${Buffer.from(asset.bytes).toString('base64')}`,
-  );
 
   if (mediaKind === 'video') {
     const poster = await extractFallbackPictureDataUrl(
@@ -8360,7 +8398,7 @@ async function loadRelationshipAsset(
     sourceKey: assetPath,
     assetPath,
     mimeType: guessMimeTypeFromPath(assetPath),
-    bytes: await file.async('uint8array'),
+    bytes: (await mediaContext?.readEmbeddedImage?.(assetPath)) ?? await file.async('uint8array'),
   };
 }
 
@@ -10236,7 +10274,7 @@ function resolveZipTarget(basePath: string, target: string): string {
   return normalized.join('/');
 }
 
-function guessMimeTypeFromPath(path: string): string {
+export function guessMimeTypeFromPath(path: string): string {
   const normalized = path.toLowerCase();
   if (normalized.endsWith('.png')) return 'image/png';
   if (normalized.endsWith('.jpg') || normalized.endsWith('.jpeg')) return 'image/jpeg';

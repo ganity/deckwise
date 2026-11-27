@@ -17,7 +17,7 @@ const load = (path, dependencies = {}, clock = Date) => {
   return exports;
 };
 const office = load("../electron/main/office-file.ts", { "@pi-desktop/shared": shared });
-const { stageOnlineSourceFiles } = load("../electron/main/courseware-online-source-files.ts", { "./office-file": office });
+const { stageOnlineSourceFiles } = load("../electron/main/courseware-online-source-files.ts", { "./office-file": office, "@pi-desktop/shared": shared });
 const digest = bytes => createHash("sha256").update(bytes).digest("hex");
 const bytes = text => Buffer.from(`PK[Content_Types].xmlppt/presentation.xml${text}`);
 const source = text => { const value = bytes(text); return { source: { revision: randomUUID(), sha256: digest(value) }, bytes: value }; };
@@ -164,7 +164,7 @@ test("replacement directories are never recursively deleted during cleanup", asy
 test("controlled cleanup deadline rejects a parser that keeps reporting RUNNING and retains its private inputs", async t => {
   let ticks = 0;
   class Clock extends Date { static now() { return ticks++ * 2000; } }
-  const { stageOnlineSourceFiles: stageWithClock } = load("../electron/main/courseware-online-source-files.ts", { "./office-file": office }, Clock);
+  const { stageOnlineSourceFiles: stageWithClock } = load("../electron/main/courseware-online-source-files.ts", { "./office-file": office, "@pi-desktop/shared": shared }, Clock);
   let f;
   f = await fixture(t, { call(method) {
     if (method === "courseware.parseStatus") { f.signal.abort(); return { status: "RUNNING" }; }

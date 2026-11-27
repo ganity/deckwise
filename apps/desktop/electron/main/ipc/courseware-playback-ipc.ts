@@ -13,7 +13,7 @@ import type { ClassroomView } from "../courseware-classroom";
 import { parseMaicClassroom } from "@pi-desktop/courseware-runtime/node";
 import { readClassroomAsset } from "../courseware-classroom-assets";
 
-type ShareIntent = { intentId: string; state: "unknown" | "bound"; selection: CoursewareFixedShareSelection; receiptAware?: boolean };
+type ShareIntent = { intentId: string; state: "uploading" | "unknown" | "bound"; selection: CoursewareFixedShareSelection; receiptAware?: boolean };
 
 export function registerCoursewarePlaybackIpc(input: {
   registrar: IpcRegistrar;
@@ -135,17 +135,25 @@ export function registerCoursewarePlaybackIpc(input: {
         if (selected.canonical) throw new Error("Canonical MAIC classrooms must use MAIC ZIP export; this fixed-build sharing endpoint does not accept MAIC packages");
         const upload = await openCoursewareBuildUpload(selected.build.directory, selected.build.buildId);
         await checkBinding();
-        ({ intent } = await host.call<{ intent: ShareIntent }>("courseware.fixedShare.prepare", { sessionId, principalKey: principal.key, receiptAware: true,
+        ({ intent } = await host.call<{ intent: ShareIntent }>("courseware.fixedShare.prepare", { sessionId, principalKey: principal.key, receiptAware: true, ...(upload.direct?.length ? { resumableUpload: true } : {}),
           selection: { projectId: selected.snapshot.projectId, snapshotId: selected.snapshot.snapshotId,
             buildId: selected.build.buildId, manifestSha256: upload.manifestHash, teamProjectId: projectId, channel } }));
         await assertCurrent();
         await input.authSession.coursewareMedia.uploadAndPublishFixedBuild(
-          projectId, selected.snapshot.snapshotId, selected.build.buildId, upload, channel, controller.signal, intent.intentId);
+          projectId, selected.snapshot.snapshotId, selected.build.buildId, upload, channel, controller.signal, intent.intentId,
+          ...(intent.state === "uploading" ? [async () => {
+            await assertCurrent();
+            ({ intent } = await host.call<{ intent: ShareIntent }>("courseware.fixedShare.markSubmitted", {
+              sessionId, principalKey: principal.key, intentId: intent!.intentId,
+            }));
+            await assertCurrent();
+          }] : []));
         await assertCurrent();
         await host.call("courseware.fixedShare.complete", { sessionId, principalKey: principal.key, intentId: intent.intentId });
         await assertCurrent();
         return { ok: true };
       } catch (error) {
+        if (intent?.state === "uploading") throw error;
         if (intent) throw new Error("Courseware share result is unknown. Query the saved share result before sharing again.", { cause: error });
         throw error;
       } finally { if (sharing === controller) sharing = null; }
@@ -184,7 +192,21 @@ export function registerCoursewarePlaybackIpc(input: {
         const { intent } = await host.call<{ intent: ShareIntent | null }>("courseware.fixedShare.get", { sessionId, principalKey: principal.key });
         if (!intent || intent.intentId !== intentId) throw new Error("Courseware share intent changed");
         await assertCurrent();
-        await input.authSession.coursewareMedia.queryFixedBuildPublication(intent.selection, controller.signal, intent.receiptAware === true ? intent.intentId : undefined);
+        if (intent.state === "uploading") {
+          const selection = intent.selection;
+          if (!/^[a-f0-9]{64}$/u.test(selection.buildId)) throw new Error("Invalid saved courseware build");
+          const upload = await openCoursewareBuildUpload(join(input.dataDir, "courseware-builds", selection.buildId), selection.buildId);
+          if (!upload.direct?.length || upload.manifestHash !== selection.manifestSha256) throw new Error("Saved courseware build changed");
+          await assertCurrent();
+          await input.authSession.coursewareMedia.uploadAndPublishFixedBuild(selection.teamProjectId, selection.snapshotId,
+            selection.buildId, upload, selection.channel, controller.signal, intentId, async () => {
+              await assertCurrent();
+              await host.call("courseware.fixedShare.markSubmitted", { sessionId, principalKey: principal.key, intentId });
+              await assertCurrent();
+            });
+        } else {
+          await input.authSession.coursewareMedia.queryFixedBuildPublication(intent.selection, controller.signal, intent.receiptAware === true ? intent.intentId : undefined);
+        }
         await assertCurrent();
         const result = await host.call<{ intent: ShareIntent }>("courseware.fixedShare.complete", { sessionId, principalKey: principal.key, intentId });
         await assertCurrent();

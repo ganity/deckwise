@@ -89,7 +89,7 @@ mapping has exact fields `{revision,sourceRevision,sourceSha256,pages}`; each
 page is `{pageId,importPageId,objects:[{objectId,importElementId}]}`. Its source
 revision must equal the project's source revision, and its SHA must equal the
 project and the unchanged freshly parsed file. `sourceByteLength` must match
-the actual source bytes and be in 1..20 MiB. Unknown envelope/mapping fields,
+the actual source bytes and be in 1..100 MiB. Unknown envelope/mapping fields,
 partial mappings and missing parser identity reject.
 
 The parser job may read a private online-download input within the owning
@@ -137,7 +137,7 @@ canonical project, complete mapping, source archive or snapshot records:
 The baseline's `project` is the old canonical teaching. Its mapping is the
 complete exported `{revision,sourceSha256,pages}` shape without a redundant
 `sourceRevision`. Host checks its full ordered import page/object identities
-against a successful fresh parse of the original bytes, its hash and 1..20 MiB
+against a successful fresh parse of the original bytes, its hash and 1..100 MiB
 length, and teaching's logical page order. It keeps exactly one in-memory
 baseline, scoped to the persisted session and canonical workspace. The baseline
 expires after ten minutes, is lost on Host shutdown/restart, and can be explicitly
@@ -450,6 +450,8 @@ The fixed compiler and loader independently verify logical bindings, supported
 render targets, exact audio bytes and effect capabilities before playback.
 
 ## Registered native client coordination (W14.2 continuation)
+
+Platform 将成员降为只读时，立即释放该成员持有的页面租约，并使其已登记的编辑窗口失效。移除成员时，使其所有已登记窗口失效。重新授权后需要用新窗口和新租约。桌面收到明确的会话或权限拒绝时，关闭原生编辑窗口，清理当前的讲解和源文件审查界面。网络暂时不可用时继续尝试心跳。窗口关闭只代表桌面已结束该窗口，已签发的 Docs 凭证仍需在 Docs 服务端校验。
 
 The existing Owner narration sidebar now offers explicit registered-window pause,
 inspection and resume operations. Main retains pause/barrier request UUIDs and

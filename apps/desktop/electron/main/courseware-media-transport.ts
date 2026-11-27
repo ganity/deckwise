@@ -31,7 +31,7 @@ export function mediaSubmissionPath(projectId: string | undefined, confirmed = f
 
 /** Main-only credential, cancellation and bounded-response ownership shared by media clients. */
 export class CoursewareMediaTransport {
-  private readonly baseUrl: string;
+  protected readonly baseUrl: string;
   private readonly imageBaseUrl: string;
   constructor(protected readonly options: CoursewareMediaOptions) {
     const checked = (base: string) => {

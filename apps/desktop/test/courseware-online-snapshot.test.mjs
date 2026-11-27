@@ -17,7 +17,7 @@ const load = (path, dependencies = {}) => {
   return exports;
 };
 const office = load("../electron/main/office-file.ts", { "@pi-desktop/shared": shared });
-const { stageOnlineSourceFiles } = load("../electron/main/courseware-online-source-files.ts", { "./office-file": office });
+const { stageOnlineSourceFiles } = load("../electron/main/courseware-online-source-files.ts", { "./office-file": office, "@pi-desktop/shared": shared });
 const { importOnlineCoursewareSnapshot } = load("../electron/main/courseware-online-snapshot.ts", { "@pi-desktop/shared": shared });
 const digest = bytes => createHash("sha256").update(bytes).digest("hex");
 const deferred = () => { let resolve; const promise = new Promise(yes => { resolve = yes; }); return { promise, resolve }; };

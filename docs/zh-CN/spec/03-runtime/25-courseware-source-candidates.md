@@ -530,7 +530,7 @@ the candidate. Stage/reject use full candidate-record SQL CAS; staging uses a
 transaction. A failed/zero-row update leaves the prior preparation intact.
 
 Stage requires a successful parser job in the same workspace for the output
-PPTX. Host reopens and bounds the actual input to 50 MiB, recomputes its hash and
+PPTX. Host reopens and bounds the actual input to 100 MiB, recomputes its hash and
 checks it against the job's pinned hash and the coordinator's `outputSha256`.
 The identity file is digest/source checked against completed-job metadata, then
 validated with the existing D2f envelope. Legacy output without identity rejects.

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
+import { COURSEWARE_MAX_SOURCE_PPTX_BYTES } from "@pi-desktop/shared";
 import { resolveRealOpenablePath, resolveRealPathForCreateWithinRoot } from "./fs-panel";
 import { validateOfficeBytes } from "./office-file";
 import { jobIdFor, listRevisions, publishRevision } from "./ppt-editor-files";
@@ -20,7 +21,7 @@ async function safePath(workspace: string, path: string): Promise<string> {
 export async function readLiveSource(workspace: string, path: string): Promise<Buffer> {
   if (await resolveRealOpenablePath(path, workspace) !== path) throw new Error("Source adoption file is missing or redirected");
   const stat = await fs.lstat(path);
-  if (!stat.isFile() || stat.size > 50 * 1024 * 1024) throw new Error("Source adoption requires a regular PPTX under 50 MiB");
+  if (!stat.isFile() || stat.size > COURSEWARE_MAX_SOURCE_PPTX_BYTES) throw new Error("Source adoption requires a regular PPTX up to 100 MiB");
   return Buffer.from(validateOfficeBytes(await fs.readFile(path), "pptx"));
 }
 

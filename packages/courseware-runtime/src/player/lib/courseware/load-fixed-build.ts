@@ -227,7 +227,7 @@ export interface LoadedFixedBuild {
 export type FixedAssetResolver = (
   asset: Readonly<FixedAsset>,
   signal?: AbortSignal,
-) => Promise<Uint8Array>;
+) => Promise<Uint8Array | { verifiedUrl: string }>;
 export async function digestBytes(bytes: Uint8Array) {
   return [
     ...new Uint8Array(
@@ -343,7 +343,7 @@ export async function loadFixedBuild(
   const speechVisualCues = new Map<string, FixedVisualCue[]>();
   const urls = new Map<string, string>();
   const dispose = () => {
-    for (const url of urls.values()) URL.revokeObjectURL(url);
+    for (const url of urls.values()) if (url.startsWith("blob:")) URL.revokeObjectURL(url);
     urls.clear();
   };
   try {
@@ -356,6 +356,11 @@ export async function loadFixedBuild(
       );
       const resolved = await resolveAsset(Object.freeze({ ...asset }), signal);
       signal?.throwIfAborted();
+      if (!(resolved instanceof Uint8Array)) {
+        check(asset.mimeType.startsWith("video/") && /^deckwise-player:\/\/media\/[a-f0-9-]{36}\/[a-f0-9]{64}\.[a-z0-9]+$/.test(resolved.verifiedUrl), "UNSAFE_ASSET_PATH");
+        urls.set(asset.id, resolved.verifiedUrl);
+        continue;
+      }
       assetBytes += resolved.length;
       check(assetBytes <= 256 * 1024 * 1024, "ASSET_BUDGET_EXCEEDED");
       const bytes = Uint8Array.from(resolved);

@@ -7,9 +7,21 @@ import { adaptCanonicalSnapshot } from '../../lib/courseware/adapt-canonical-sna
 
 const io = vi.hoisted(() => ({
   afterWrite: undefined as ((file: string) => void) | undefined,
+  streamOpened: undefined as ((file: string) => void) | undefined,
   afterRead: undefined as ((file: string) => void) | undefined,
   beforeRename: undefined as (() => void) | undefined,
 }));
+vi.mock('node:fs', async (importOriginal) => {
+  const fs = await importOriginal<typeof import('node:fs')>();
+  return {
+    ...fs,
+    createReadStream: (...args: Parameters<typeof fs.createReadStream>) => {
+      const stream = fs.createReadStream(...args);
+      stream.once('open', () => io.streamOpened?.(String(args[0])));
+      return stream;
+    },
+  };
+});
 vi.mock('node:fs/promises', async (importOriginal) => {
   const fs = await importOriginal<typeof import('node:fs/promises')>();
   return {
@@ -48,7 +60,7 @@ beforeAll(async () => {
   valid = await buildFixedCourseware(input, { workerDirectory, outputDirectory });
   validPackage = await readFile(path.join(valid.directory, 'package.json'));
 }, 30_000);
-afterEach(() => { io.afterWrite = io.afterRead = io.beforeRename = undefined; });
+afterEach(() => { io.afterWrite = io.streamOpened = io.afterRead = io.beforeRename = undefined; });
 afterAll(async () => { if (outputDirectory) await rm(outputDirectory, { recursive: true, force: true }); });
 
 it('rejects an already cancelled job before worker or output access', async () => {
@@ -75,7 +87,7 @@ it('cancels during pinned-worker verification before creating output', async () 
 
 it('cancels a source read and removes staging without affecting the previous package', async () => {
   const controller = new AbortController();
-  io.afterRead = file => { if (file === input.source.path) controller.abort(); };
+  io.streamOpened = file => { if (file === input.source.path) controller.abort(); };
   await expect(buildFixedCourseware(input, {
     workerDirectory, outputDirectory, signal: controller.signal,
   })).rejects.toMatchObject({ code: 'BUILD_CANCELLED' });

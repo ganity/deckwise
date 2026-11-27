@@ -1,5 +1,14 @@
 # DeckWise changes
 
+- Group team courseware actions in compact cards and explain how to prepare a
+  missing online editing session.
+
+- Create school teaching groups, manage group membership, and share several
+  courseware projects after reviewing who can view or edit them.
+
+- Name team courseware projects and let project owners find active school
+  members by name or user ID, then grant, change, or revoke project access.
+
 - Verify paired courseware editor and native worker inventories before packaging,
   reject stale compiler overrides and unpinned release inputs, record unpacked
   build identity, and run courseware workflow contracts in Release verification.

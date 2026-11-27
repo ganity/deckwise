@@ -3,6 +3,8 @@ import { createHash } from "node:crypto";
 import * as crypto from "node:crypto";
 import * as util from "node:util";
 import * as fs from "node:fs/promises";
+import * as files from "node:fs";
+import * as streams from "node:stream/promises";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
 import { createServer } from "node:http";
@@ -463,7 +465,7 @@ test("review metadata uses the authenticated team asset path and rejects swapped
 test("team project listing is authenticated, bounded and strictly validated", async () => {
   const projects = [{ projectId: "project-1", ownerUserId: 2, role: "OWNER", createdAt: "2026-10-22T10:00:00Z", title: "Fractions" }];
   const f = setup(async (url) => {
-    assert.equal(url, "https://platform.test/api/backend/courseware/team/projects?includeTitle=true&includeGroups=true");
+    assert.equal(url, "https://platform.test/api/backend/courseware/team/projects?includeTitle=true&includeGroups=true&includeTeachingReady=true");
     return json(projects);
   });
   assert.deepEqual(await f.client.getTeamProjects(), projects);
@@ -525,6 +527,35 @@ test("group sharing submits the reviewed permissions to the authenticated projec
   await assert.rejects(f.client.coursewareGroups({ action: "share", groupId, projectId, ...review }), /INVALID_GROUP_REQUEST/);
   await assert.rejects(f.client.coursewareGroups({ action: "review", groupId, projectId: "../foreign" }), /INVALID_GROUP_REQUEST/);
   assert.equal(f.calls.length, 3);
+});
+
+test("group invitation links only send the token to the configured Platform", async () => {
+  const groupId = "cccccccc-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const token = "A".repeat(43);
+  const path = "/api/backend/courseware/team/groups";
+  const group = { groupId, name: "Science" };
+  const f = setup(async (url, init) => {
+    assert.match(init.headers.get("Authorization"), /^Bearer private-access-/);
+    assert.equal(new URL(url).origin, "https://platform.test");
+    if (new URL(url).pathname === `${path}/${groupId}/invitation`) {
+      assert.ok(["POST", "DELETE"].includes(init.method));
+      return json(init.method === "POST" ? { token } : null);
+    }
+    assert.ok([`${path}/invitations/preview`, `${path}/invitations/accept`].includes(new URL(url).pathname));
+    assert.equal(init.method, "POST");
+    assert.deepEqual(JSON.parse(init.body), { token });
+    return json(group);
+  });
+  const { link } = await f.client.coursewareGroups({ action: "createInvitation", groupId });
+  assert.equal(link, `https://platform.test${path}/invite#${token}`);
+  assert.deepEqual(await f.client.coursewareGroups({ action: "previewInvitation", link: " " + link }), group);
+  assert.deepEqual(await f.client.coursewareGroups({ action: "acceptInvitation", link }), group);
+  await f.client.coursewareGroups({ action: "revokeInvitation", groupId });
+  await assert.rejects(f.client.coursewareGroups({ action: "acceptInvitation", link: link.replace("platform.test", "foreign.test") }), /GROUP_INVITATION_INVALID/);
+  await assert.rejects(f.client.coursewareGroups({ action: "acceptInvitation", link: link + "/extra" }), /GROUP_INVITATION_INVALID/);
+  assert.equal(f.calls.length, 4);
+  const expired = setup(async () => Response.json({ code: 46109, message: "GROUP_INVITATION_INVALID" }));
+  await assert.rejects(expired.client.coursewareGroups({ action: "previewInvitation", link }), /GROUP_INVITATION_INVALID/);
 });
 
 test("member search encodes the query and accepts only bounded directory fields from the current account", async () => {
@@ -885,6 +916,8 @@ test("actual DesktopAuthSession login, private transport, restart/replay and log
   process.env.DECKWISE_PLATFORM_BASE_URL = `http://127.0.0.1:${server.address().port}`;
   const office = await load("office-file", { "@pi-desktop/shared": shared });
   const online = await load("courseware-online-editing", { "@pi-desktop/shared": shared, "node:crypto": crypto,
+    "node:fs": files, "node:fs/promises": fs, "node:stream/promises": streams, "node:path": path,
+    "@pi-desktop/courseware-runtime/node": await import("@pi-desktop/courseware-runtime/node"),
     "node:util": util, "./office-file": office });
   const { DesktopAuthSession } = await load("auth-session", { "node:crypto": crypto, "node:fs/promises": fs,
     "node:os": { homedir: () => root }, "node:path": path, electron: { net: { fetch: transportFetch } }, "@pi-desktop/shared": shared,

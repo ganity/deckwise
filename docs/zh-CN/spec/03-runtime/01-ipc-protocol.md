@@ -30,7 +30,7 @@ distinct already generated archived audio assets selected for team transfer;
 the confirmation discloses that transfer. UI refuses a review whose
 teaching mode differs from the requested action.
 
-Only explicit confirmation may upload the exact reviewed PPTX (at most 20 MiB),
+Only explicit confirmation may upload the exact reviewed PPTX (at most 100 MiB),
 start with both reviewed epoch and uploaded-source revision CAS, bind that exact
 epoch, then atomically complete the Host task association. Main rechecks Chat,
 workspace, account, native saved/dirty state, source bytes and OWNER permission.
@@ -107,7 +107,10 @@ Stored input describes the original uploaded source: it neither proves parser
 lineage nor rebinds a mapping after native content/structure changes. A saved
 source with a different SHA still needs fresh parser validation and review.
 
-## Online teaching page editing (W14 source increment)
+## 旧版在线讲解编辑接口（W14）
+
+团队编辑入口已移除 DeckWise 外层的讲解编辑区。讲解编辑、配音生成和教学效果统一使用
+WiseOffice 内的教学侧栏。以下接口供旧版兼容，WiseOffice 的教学协作需单独接入。
 
 Five additive main-window, top-frame-only invokes share the existing allowlist
 and envelope. Exact inputs reject unknown fields/extra arguments:
@@ -128,7 +131,7 @@ No lease tokens, local paths, credentials or signed native configuration enter
 Renderer. Missing lease deadline means read-only. Platform remains authoritative
 for membership, lease proof, source/teaching revisions and atomic writes.
 
-The existing online editor sidebar reads narration and offers an explicit page
+The legacy Desktop form read narration and offered an explicit page
 selector in **initial uploaded-source logical order**. It does not follow the
 live Docs selection or attest a native slide-to-logical-page association. The
 UI warns users to stop and reconcile if slides are added, removed or reordered.
@@ -216,7 +219,7 @@ capture after restart or further edits; missing capture is 46608.
 Main's authenticated `captureSourceReview` and `getSourceReview` transport
 methods validate the exact project/source/request UUID, baseline revisions,
 force-save request, epoch, complete ordered mapping and newly issued teaching
-revision. `sourceByteLength` is the archived length, bounded to 20 MiB. These
+revision. `sourceByteLength` is the archived length, bounded to 100 MiB. These
 are Main methods, not additional Renderer invokes. The Main-only
 `downloadCallbackArchive` first obtains the authorized callback receipt, then
 streams its signed location without a Platform token, cookies or redirects.
@@ -309,22 +312,19 @@ permission. `ready` requires the native document-ready event, not an iframe load
 `sync-reported` means the engine reported no pending local changes; it is not a
 durable callback receipt, a new source revision, or permission to publish.
 
-The Main-only client joins an already active, bound Platform editing session.
-It reads that session and requests its original epoch/key's short-lived signed
-config, retaining the immutable source tuple and actual user identity. OWNER
-and EDITOR are offered the team UI action; Platform remains the permission
-authority. A signed read-only/view configuration rejects with
-`COURSEWARE_ONLINE_READ_ONLY`, including direct IPC calls by a Viewer. Missing
-or inactive sessions fail without starting, binding, replacing or ending a
-shared session. Closing this local view does not disconnect other members.
+桌面主进程调用 Platform 的 `POST /courseware/team/projects/{projectId}/editing-session/open`。
+平台核对当前团队权限，并复用仍在编辑的会话。Document Server 关闭会话并归档整份 PPTX 后，
+随后的打开请求会让 Platform 采用已归档版本并签发新的会话；如果本轮没有改动，则沿用已保存版本。
+可以编辑的成员取得编辑配置，只读成员取得查看配置。关闭当前窗口只结束本机连接。
 
 Installation environment supplies `DECKWISE_DOCS_ONLINE_ENTRY_URL` ending in
 `/courseware-online.html` and `DECKWISE_DOCS_API_URL` with exact path
-`/web-apps/apps/api/documents/api.js`. Optional
+`/web-apps/apps/api/documents/api.js` or
+`/deckwise-office/web-apps/apps/api/documents/api.js`. Optional
 `DECKWISE_DOCS_PLUGIN_CONFIG_URL` ends in `/config.json` on the entry's origin.
 All pins require HTTPS or loopback HTTP, with no URL credentials/query/fragment.
-Missing or invalid configuration disables this entry; the existing team list
-and fixed preview remain usable. Project responses and normal renderer input
+发行包从构建变量 `DECKWISE_DOCS_PUBLIC_BASE_URL` 获取网关地址。安装时显式设置以上变量可覆盖内置地址。
+Missing or invalid configuration disables the editor. The sidebar team list remains available. Project responses and normal renderer input
 cannot choose these pins.
 
 Main creates a sandboxed `WebContentsView` with its own nonpersistent session

@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
-import { constants } from "node:fs";
-import { open, realpath } from "node:fs/promises";
+import { constants, openAsBlob } from "node:fs";
+import { open, realpath, stat } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
+import { COURSEWARE_MAX_SOURCE_PPTX_BYTES, COURSEWARE_MAX_TEAM_PPTX_BYTES, COURSEWARE_TEAM_UPLOAD_PART_BYTES } from "@pi-desktop/shared";
+import type { CoursewareBuildUpload } from "./courseware-media";
 
 const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 
@@ -57,7 +59,7 @@ export async function openCoursewareBuildFiles(directory: string, buildId: strin
 }
 
 /** Read the complete, hash-pinned package that Platform accepts for team sharing. */
-export async function openCoursewareBuildUpload(directory: string, buildId: string) {
+export async function openCoursewareBuildUpload(directory: string, buildId: string): Promise<CoursewareBuildUpload> {
   const manifestBytes = await readMember(directory, "manifest.json", null, 1024 * 1024);
   const manifestHash = sha256(manifestBytes);
   const manifest: unknown = JSON.parse(Buffer.from(manifestBytes).toString("utf8"));
@@ -67,9 +69,11 @@ export async function openCoursewareBuildUpload(directory: string, buildId: stri
       !Array.isArray(Reflect.get(manifest, "files"))) throw new Error("Invalid fixed build manifest");
   const entries: unknown[] = Reflect.get(manifest, "files");
   if (entries.length < 3 || entries.length > 4096) throw new Error("Invalid fixed build file list");
-  const files = [];
+  const root = await realpath(directory);
+  const direct: NonNullable<CoursewareBuildUpload["direct"]> = [];
   const seen = new Set<string>();
   let total = manifestBytes.byteLength;
+  const members: Array<{ path: string; digest: string; size: number }> = [];
   for (const entry of entries) {
     if (!entry || typeof entry !== "object" || Array.isArray(entry) || Object.keys(entry).length !== 2 ||
         typeof Reflect.get(entry, "path") !== "string" || typeof Reflect.get(entry, "sha256") !== "string") throw new Error("Invalid fixed build file");
@@ -77,14 +81,39 @@ export async function openCoursewareBuildUpload(directory: string, buildId: stri
     const digest = Reflect.get(entry, "sha256") as string;
     if (!( ["package.json", "report.json", "source.pptx"].includes(path) || /^assets\/[a-f0-9]{64}\.[a-z0-9]{1,16}$/u.test(path)) ||
         seen.has(path) || !/^[a-f0-9]{64}$/u.test(digest)) throw new Error("Invalid fixed build file");
-    const limit = path === "package.json" ? 64 * 1024 * 1024 : path === "report.json" ? 2 * 1024 * 1024 : path === "source.pptx" ? 20 * 1024 * 1024 : 256 * 1024 * 1024;
-    const bytes = await readMember(directory, path, digest, limit);
-    total += bytes.byteLength;
-    if (total > 343 * 1024 * 1024) throw new Error("Fixed build exceeds upload limit");
+    const filename = join(root, path);
+    if (await realpath(filename) !== filename) throw new Error("Build member escaped its selected directory");
+    const info = await stat(filename);
+    if (!info.isFile() || info.size < 1) throw new Error("Build member missing");
+    total += info.size;
     seen.add(path);
-    files.push({ path, sha256: digest, bytes });
+    members.push({ path, digest, size: info.size });
   }
   if (!["package.json", "report.json", "source.pptx"].every((path) => seen.has(path)) ||
-      files.find((file) => file.path === "package.json")?.sha256 !== buildId) throw new Error("Incomplete fixed build");
-  return { manifestHash, manifestBytes: Uint8Array.from(manifestBytes), files };
+      members.find((file) => file.path === "package.json")?.digest !== buildId) throw new Error("Incomplete fixed build");
+  if (total > 3 * COURSEWARE_MAX_TEAM_PPTX_BYTES) throw new Error("Fixed build exceeds upload limit");
+  const pkg = JSON.parse(Buffer.from(await readMember(root, "package.json", buildId, 64 * 1024 * 1024)).toString("utf8"));
+  const mimes = new Map<string, string>();
+  for (const { path, mimeType } of pkg.assets ?? []) mimes.set(path, mimeType);
+  members.unshift({ path: "manifest.json", digest: manifestHash, size: manifestBytes.length });
+  for (const { path, digest, size } of members) {
+    const mimeType = path === "source.pptx" ? "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+      : mimes.get(path) ?? "application/json";
+    const limit = path === "manifest.json" ? 1024 * 1024 : path === "report.json" ? 2 * 1024 * 1024
+      : path === "package.json" ? 64 * 1024 * 1024 : path === "source.pptx" || mimeType.startsWith("video/")
+        ? COURSEWARE_MAX_TEAM_PPTX_BYTES : 256 * 1024 * 1024;
+    if (size > limit) throw new Error("Fixed build member exceeds upload limit");
+    const body = await openAsBlob(join(root, path), { type: mimeType });
+    const sha = createHash("sha256"), md5 = createHash("md5");
+    const partMd5: string[] = [];
+    for (let start = 0; start < size; start += COURSEWARE_TEAM_UPLOAD_PART_BYTES) {
+      const bytes = Buffer.from(await body.slice(start, start + COURSEWARE_TEAM_UPLOAD_PART_BYTES).arrayBuffer());
+      sha.update(bytes);
+      md5.update(bytes);
+      if (size > COURSEWARE_MAX_SOURCE_PPTX_BYTES) partMd5.push(createHash("md5").update(bytes).digest("base64"));
+    }
+    if (body.size !== size || sha.digest("hex") !== digest) throw new Error("Build member hash changed");
+    direct.push({ path, byteLength: size, md5: md5.digest("base64"), mimeType, partMd5, body });
+  }
+  return { manifestHash, manifestBytes: Uint8Array.from(manifestBytes), files: [], direct };
 }

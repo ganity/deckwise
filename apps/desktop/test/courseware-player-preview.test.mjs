@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { createRequire } from "node:module";
 import { EventEmitter } from "node:events";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -8,13 +9,14 @@ import test from "node:test";
 import ts from "typescript";
 import { openCoursewareBuildFiles } from "../electron/main/courseware-build-files.ts";
 
+const loadNative = createRequire(import.meta.url);
 const source = await readFile(new URL("../electron/main/courseware-player-preview.ts", import.meta.url), "utf8");
 const { outputText } = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } });
 class Window extends EventEmitter {
   static windows = [];
   destroyed = false;
   webContents = Object.assign(new EventEmitter(), { mainFrame: { url: "" },
-    setWindowOpenHandler() {}, session: { setPermissionRequestHandler() {}, webRequest: { onBeforeRequest() {} } } });
+    setWindowOpenHandler() {}, session: { protocol: { handle() {}, unhandle() {} }, setPermissionRequestHandler() {}, webRequest: { onBeforeRequest() {} } } });
   constructor(options) { super(); this.options = options; Window.windows.push(this); }
   isDestroyed() { return this.destroyed; }
   destroy() { this.destroyed = true; this.emit("closed"); }
@@ -37,8 +39,7 @@ test("preview admits only its own top frame, finite reads and a still-selected b
     const module = { exports: {} };
     new Function("require", "exports", "__dirname", outputText)((id) => {
       if (id === "electron") return { BrowserWindow: Window };
-      if (id === "node:path") return { join };
-      if (id === "node:url") return { pathToFileURL: (path) => new URL("file://" + path) };
+      if (id.startsWith("node:")) return loadNative(id);
       if (id === "./courseware-build-files") return { openCoursewareBuildFiles };
       throw new Error(id);
     }, module.exports, "/fixture/main");
@@ -87,8 +88,7 @@ test("canonical preview serves selected classroom and finite resources with revi
   const parent = new Window({}), handlers = new Map(), module = { exports: {} };
   new Function("require", "exports", "__dirname", outputText)(id => {
     if (id === "electron") return { BrowserWindow: Window };
-    if (id === "node:path") return { join };
-    if (id === "node:url") return { pathToFileURL: path => new URL("file://" + path) };
+    if (id.startsWith("node:")) return loadNative(id);
     if (id === "./courseware-build-files") return { openCoursewareBuildFiles };
     throw new Error(id);
   }, module.exports, "/fixture/main");
@@ -114,8 +114,7 @@ test("team preview exposes file metadata but never signed URLs to the sandbox re
   const module = { exports: {} };
   new Function("require", "exports", "__dirname", outputText)((id) => {
     if (id === "electron") return { BrowserWindow: Window };
-    if (id === "node:path") return { join };
-    if (id === "node:url") return { pathToFileURL: (path) => new URL("file://" + path) };
+    if (id.startsWith("node:")) return loadNative(id);
     if (id === "./courseware-build-files") return { openCoursewareBuildFiles };
     throw new Error(id);
   }, module.exports, "/fixture/main");

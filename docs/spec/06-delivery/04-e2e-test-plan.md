@@ -789,7 +789,7 @@ when the effective default changes during the request.
   Main binds the complete frozen tuple and downloads only the authorized
   archive URL without sending a Platform token to storage. Actual byte length,
   SHA256 and the existing minimum PPTX container check must match; redirects
-  and downloads larger than 20 MiB refuse. Native animation/render correctness
+  and downloads larger than 100 MiB refuse. Native animation/render correctness
   is not inferred from that minimum container check.
 - **Coverage**: Actual isolated MySQL service tests and authenticated controller
   tests, plus focused Main transport/adoption/seed/preparation Node regression
@@ -904,20 +904,23 @@ when the effective default changes during the request.
   Build the Office entry with `pnpm exec vite build --config
   vite.courseware-online.config.ts` in that Office root first. The Electron
   runner retains `--no-sandbox`; no actual Docs service is started by this gate.
-- **Steps**: Sign in as Owner, use the real Team Projects join button and mount
-  the isolated Office entry with the original signed config. Send native dirty
-  then clean notifications. Close the online UI and inspect that no session
-  start/bind/end request occurred. Sign in as Editor and join the same key with
-  a different native user ID; change accounts and confirm the old view is gone.
-  As Viewer, verify the action is absent and direct `online/open` rejects a
-  read-only config. Restart without deployment pins and verify join is disabled
-  while fixed-preview navigation stays available.
-- **Expected**: Config/JWT is byte-preserved and reaches only the isolated
-  native surface, never URLs or ordinary renderer state. Only the original
-  active/bound epoch is joined. `ready` follows native readiness;
+- **Steps**: Sign in as an owner and open a courseware title from its team in the
+  sidebar. Check save-pending feedback and then restart the editor after the
+  fixture makes a signed configuration available. Send native dirty and clean
+  notifications. Close the editor and check that closing affects its own view.
+  Sign in as an editor and open the same document key. Downgrade their
+  permissions and check that the editor closes. Sign in as a viewer and open the
+  same title with a view-only configuration. Restart without deployment pins
+  and check that the team list remains usable while the editor explains the
+  service is unavailable.
+- **Expected**: The signed configuration only reaches the isolated native
+  surface. A live session keeps its key and the next open after a final archive
+  uses the latest saved source. `ready` follows native readiness.
   `sync-pending`/`sync-reported` remain engine notifications, not saved-source
   or publication receipts. Closing, tab/account replacement and old-owner
   callbacks cannot mutate a replacement view or retire the shared session.
+  In a two-client run, quit the initiating Desktop process and verify the
+  remaining member can keep editing the same document.
   Existing local PPTX editing remains independently usable.
 - **Status**: The 37 focused client/controller/wrapper/preload/IPC/UI/regression
   tests, Desktop typecheck and source build pass. Evidence is in root workspace
@@ -1556,6 +1559,12 @@ when projects already exist, invalidate selection on auth events, and suppress
 post-unmount work/remove the auth listener. Synchronous double grant clicks must
 dispatch only once. The retained pre-fix failure must show user 11 still selected
 after switching to another team.
+
+For group invitations, create a link as a group owner, open the recipient form
+as a non-member, and assert that viewing the invitation does not join the
+group. Confirm to join and assert that the group and assigned courseware are
+shown after refresh. Check database enforcement for cross-organization
+accounts, expiration, revocation, and archival.
 
 Pair this with `node --test apps/desktop/test/courseware-media.test.mjs
 apps/desktop/test/ppt-master-flow.test.mjs` and Desktop typecheck. These checks
@@ -15533,6 +15542,9 @@ plugin-form fixtures in an isolated temporary directory at runtime.
   SHA-256 match. Invalid requests never select a command/output path. Failed,
   canceled, released and shutdown jobs leave no retained temporary results.
   Premature release is rejected and process exit precedes cleanup.
+- **Large-image regression:** `large-images.test.ts` runs the worker on a PPTX
+  whose slide images exceed 128 MiB. Verify that the slide refers to the extracted
+  original image, its checksum matches, and peak worker RSS stays below 1 GiB.
 - **Local pilot resource subcase:** Admit exactly 50 MiB at the file boundary
   and reject the next byte before job creation. Parse a complete 100-page
   fixture; reject 101 pages and 256 MiB+1 declared expansion before parsing.
@@ -16731,10 +16743,17 @@ uses identity/media fixtures and does not replace the real Spring boundary.
   original account's Owner recovery controls must still query and explicitly
   release native barrier before teaching pause, without opening native editing.
   Retry join explicitly after release. Old owner/account selectors must fail.
-- Disconnect/revoke a mount or expire a heartbeat. Do not remove it as proof of
-  safety, declare all connections covered, auto-close or auto-publish. Current
-  `consistentPublicationReady` must remain false even when all registered mounts
-  report held.
+- Disconnect a mount or expire a heartbeat. Keep it in the evidence set. A
+  definitive Platform permission denial closes that Desktop mount and clears its
+  teaching and review surfaces. A transient failure keeps the editor open.
+  Keep revoked mounts in the evidence set, and require a fresh mount after
+  regrant. `consistentPublicationReady` remains false even when all registered
+  mounts report held.
+- Run the online-team-join Electron harness to verify that an active registered
+  editor closes on a simulated Platform downgrade. Use the MySQL registry test
+  for two client IDs, immediate lease release, continued owner access, and denial
+  of old client IDs after regrant. Validate old signed Docs config and reconnect
+  tokens separately against the deployed Docs build.
 - Focused Main/IPC/renderer regressions are in `courseware-online-barrier*.test.mjs`,
   `courseware-online-ipc.test.mjs`, `courseware-online-teaching-ui.test.mjs`,
   `courseware-online-editor-ui.test.mjs`, `courseware-online-clients.test.mjs` and
@@ -18007,6 +18026,11 @@ a media read is pending.
 
 
 ## Teaching-story creation acceptance
+
+Select a mode by its card label at wide and narrow dialog widths. Check that
+the story opens on the plot and that the teaching-design tab lists the same
+beats with activities and collapsed answers. Switch tabs with the arrow keys
+and scroll to the last beat in a narrow editor panel.
 
 Run the actual creation dialog and workspace interaction tests for ordinary and
 scene routes: direct generation is default; story selection is omitted for

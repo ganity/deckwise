@@ -38,6 +38,7 @@ const { _electron, expect } = createRequire(new URL("../packages/courseware-runt
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
 const preparation = ownerPreparation ? (await import("./e2e/online-owner-preparation.mjs")).ownerPreparationPlatform() : null;
 const secret = "isolated-online-browser-fixture-secret-at-least-32-bytes";
+const groupId = "c82115d2-18ae-44f2-bfd2-c47b3d1a7652";
 const projectId = "b53115d2-18ae-44f2-bfd2-c47b3d1a7652";
 const documentKey = "63275272-1454-4919-ade1-5e5b92b91e03";
 const source = { revision: "d3b4b10a-c0d5-4711-a954-f354374f375b", sha256: "a".repeat(64) };
@@ -53,6 +54,8 @@ const report = { status: "RUNNING", checks: [], directory, packaged: launch.pack
   localAuthFixture: true, localPlatformFixture: true, docsApiProtocolFixture: true,
   realSpringPlatform: false, realDocsSynchronization: false, paidCalls: false, sandbox: "--no-sandbox" };
 let server, origin, app, page, account = "owner", sessionId, launchNumber = 0, localOffice;
+let registeredClient, registeredHeartbeatCount = 0, revokeRegisteredClient = false;
+let inactiveSession = false;
 const jwt = claims => {
   const parts = [Buffer.from('{"alg":"HS256","typ":"JWT"}').toString("base64url"), Buffer.from(JSON.stringify(claims)).toString("base64url")];
   return `${parts.join(".")}.${createHmac("sha256", secret).update(parts.join(".")).digest("base64url")}`;
@@ -83,13 +86,13 @@ function offer(actor, clientId) {
 const docsScript = `${onlinePublication ? (await import("./e2e/online-publication.mjs")).onlinePublicationDocsScript : ""}
   window.DocsAPI = { DocEditor: function(id, config) {
     const placeholder = document.getElementById(id);
-    if (!placeholder || !config.document.permissions.edit || config.editorConfig.mode !== 'edit') throw Error('Invalid fixture mount');
+    if (!placeholder || config.editorConfig.mode !== (config.document.permissions.edit ? 'edit' : 'view')) throw Error('Invalid fixture mount');
     placeholder.textContent = 'Isolated Docs API fixture';
     let destroyed = false;
     window.__docsFixture = {
       ready() { if (!destroyed) config.events.onDocumentReady(); },
       state(dirty) { if (!destroyed) config.events.onDocumentStateChange({data:dirty}); },
-      config: { key:config.document.key, userId:config.editorConfig.user.id }
+      config: { key:config.document.key, userId:config.editorConfig.user.id, mode:config.editorConfig.mode }
     };
     fetch('/__verify', {method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(config, (key,value)=>key==='events'?undefined:value)})
       .then(reply=>{if(!reply.ok)throw Error('JWT verification failed');return reply.json();})
@@ -114,9 +117,7 @@ async function login(name) {
   await page.waitForFunction(() => Boolean(window.__PI_DESKTOP__));
 }
 async function teamPanel() {
-  await page.evaluate(async id => { window.__PI_CAPTURE__ = true; await window.__PI_DESKTOP__.selectSession(id); window.__PI_DESKTOP__.openNewWorkPanelTab(); }, sessionId);
-  await page.locator('[data-work-panel-launcher-item="team-projects"]').last().click();
-  await expect(page.locator(".team-project-row")).toHaveCount(1);
+  await expect(page.locator(`[data-team-project="${projectId}"]`)).toBeVisible();
 }
 async function nativeFrame() {
   let frame;
@@ -127,7 +128,7 @@ async function nativeFrame() {
   return frame;
 }
 async function opened() {
-  await page.getByRole("button", { name: "加入在线编辑", exact: true }).click();
+  await page.locator(`[data-team-project="${projectId}"]`).click();
   const frame = await nativeFrame();
   await expect.poll(async () => (await invoke("coursewareOnlineState")).status, { timeout: 15_000 }).toBe("ready");
   const state = await invoke("coursewareOnlineState"); assert.equal(state.projectId, projectId); assert(state.ownerId);
@@ -229,20 +230,32 @@ try {
       assert(actor, "Authenticated fixture request required");
       if (route === "/auth/me") return send({ userId: actor.userId, userName: `Fixture ${actor.role}`, tenantId: 71,
         tenantName: "Isolated team", role: "TEACHER", edition: "EDUCATION", pcAllowed: true });
-      if (route === "/courseware/team/projects") return send([{ projectId, ownerUserId: accounts.owner.userId, role: actor.role, createdAt: "2026-10-24T00:00:00Z" }]);
+      if (route === "/courseware/team/groups") return send([{ groupId, name: "数学备课组", role: actor.role === "OWNER" ? "OWNER" : "MEMBER",
+        memberCount: 3, archived: false }]);
+      if (route === "/courseware/team/projects") return send([{ projectId, groupId, title: "协作课件", ownerUserId: accounts.owner.userId, role: actor.role, createdAt: "2026-10-24T00:00:00Z" }]);
       if (preparation && await preparation.handle({ request, route, actor, send, projectId, documentKey, origin, output })) return;
       if (teaching && await teaching.handle({ request, response, route, actor, send })) return;
       if (publication && await publication.handle({ request, response, route, actor, send, origin, url })) return;
       if (!teaching && !publication && route === `/courseware/team/projects/${projectId}/teaching` && request.method === "GET") return send(null, 46606);
       if (!teaching && !publication && route === `/courseware/team/projects/${projectId}/editing-session/${preparation?.session.epoch ?? 5}/write-pauses/current` && request.method === "GET") return send(null);
       if (route === `/courseware/team/projects/${projectId}/editing-session` && request.method === "GET")
-        return send({ projectId, epoch: 5, sessionId: documentKey, active: true });
-      if (route === `/courseware/team/projects/${projectId}/editing-session/${preparation?.session.epoch ?? 5}/editor-config` && request.method === "POST") {
+        return inactiveSession ? send(null, 46200) : send({ projectId, epoch: 5, sessionId: documentKey, active: true });
+      if (registeredClient && route === `/courseware/team/projects/${projectId}/editing-session/5/native-clients/${registeredClient}`) {
+        assert.equal(actor.userId, accounts.editor.userId);
+        if (request.method === "PUT") { registeredHeartbeatCount++; return send(null, revokeRegisteredClient ? 46102 : 200); }
+        if (request.method === "DELETE") return send(null);
+      }
+      if (route === `/courseware/team/projects/${projectId}/editing-session/5/native-barriers/current` &&
+          request.method === "GET") return send(null);
+      if (request.method === "POST" && [`/courseware/team/projects/${projectId}/editing-session/open`,
+        `/courseware/team/projects/${projectId}/editing-session/${preparation?.session.epoch ?? 5}/editor-config`].includes(route)) {
+        if (inactiveSession) return send(null, 46504);
         if (preparation) assert.equal(preparation.boundKey, documentKey);
         let clientId;
-        if (publication) {
+        if (publication || actor.role === "EDITOR" && !onlineTeaching && !ownerPreparation) {
           let raw = ""; for await (const bytes of request) raw += bytes; clientId = JSON.parse(raw).clientId;
-          publication.register(clientId, `tenant-71-user-${actor.userId}-client-${clientId}`);
+          if (publication) publication.register(clientId, `tenant-71-user-${actor.userId}-client-${clientId}`);
+          else registeredClient = clientId;
         }
         return send(offer(actor, clientId));
       }
@@ -268,7 +281,7 @@ try {
     await start(true); await login("owner"); await invoke("projectSet", workspace);
     sessionId = (await invoke("sessionCreate", { title: "Online teaching fixture", projectPath: workspace })).session.id;
     report.teaching = await (await import("./e2e/online-teaching.mjs")).verifyOnlineTeaching({
-      app, page, expect, invoke, step, teamPanel, opened, nativeFrame, teaching, projectId, output });
+      page, expect, invoke, step, teamPanel, opened, nativeFrame, teaching, output });
     report.artifacts.runnerSha256 = hash(await readFile(new URL(import.meta.url)));
     report.artifacts.teachingHelperSha256 = hash(await readFile(new URL("./e2e/online-teaching.mjs", import.meta.url)));
     if (process.env.PI_DESKTOP_HOST_BIN) report.artifacts.hostSha256 = hash(await readFile(process.env.PI_DESKTOP_HOST_BIN));
@@ -287,7 +300,19 @@ try {
   await start(true); await login("owner");
   await invoke("projectSet", workspace);
   sessionId = (await invoke("sessionCreate", { title: "Online join fixture", projectPath: workspace })).session.id;
-  await step("Owner clicks the real team join button and mounts the pinned Office entry with the exact signed config", async () => {
+  if (!mountOnly) await step("A pending server save explains why the courseware cannot open yet", async () => {
+    inactiveSession = true;
+    await teamPanel();
+    await page.locator(".sidebar-team-directory").screenshot({ path: join(output, "sidebar-teams.png") });
+    await page.locator(`[data-team-project="${projectId}"]`).click();
+    await expect(page.getByRole("alert").filter({ hasText: "服务端正在确认上次编辑的保存结果" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "审查服务器保存稿" })).toHaveCount(0);
+    await expect(page.locator(".courseware-online-editor .courseware-teaching")).toHaveCount(0);
+    await page.locator(".courseware-online-editor").screenshot({ path: join(output, "inactive-session.png") });
+    await page.locator(".courseware-online-editor header button").last().click();
+    inactiveSession = false;
+  });
+  await step("Owner opens the courseware from the sidebar with the exact signed config", async () => {
     await teamPanel(); await opened();
     assert.equal(docsEvents.at(-1).userId, "tenant-71-user-41");
     const onlinePages = app.context().pages().filter(target => target !== page);
@@ -334,39 +359,42 @@ try {
   });
   await step("Closing the UI releases this local view without ending or replacing the shared session", async () => {
     await page.locator(".courseware-online-editor header button").last().click();
-    await expect(page.locator(".team-project-row")).toHaveCount(1);
+    await teamPanel();
     await expect.poll(async () => (await invoke("coursewareOnlineState")).status).toBe("closed");
     assert(!requests.some(item => item.method === "DELETE" || /document-binding$/u.test(item.path)));
     assert(!requests.some(item => item.method === "POST" && /editing-session$/u.test(item.path)));
   });
-  await step("Editor joins the same active key and changing accounts destroys the old local view", async () => {
+  await step("Editor joins the same key and a Platform downgrade closes the registered native window", async () => {
     await login("editor"); await teamPanel(); await opened();
-    assert.equal(docsEvents.at(-1).key, documentKey); assert.equal(docsEvents.at(-1).userId, "tenant-71-user-42");
+    assert.equal(docsEvents.at(-1).key, documentKey);
+    assert.equal(docsEvents.at(-1).userId, `tenant-71-user-42-client-${registeredClient}`);
+    await expect.poll(() => registeredHeartbeatCount).toBeGreaterThan(0);
+    revokeRegisteredClient = true;
+    await expect.poll(async () => (await invoke("coursewareOnlineState")).errorCode, { timeout: 15000 }).toBe("COURSEWARE_ONLINE_READ_ONLY");
+    await expect(page.getByRole("alert").filter({ hasText: "当前会话仅支持只读" })).toBeVisible();
+    assert(!app.context().pages().flatMap(target => target.frames()).some(frame => frame.url() === `${origin}/docs-online-host.html`));
+  });
+  await step("Changing accounts closes the old editor and a Viewer opens the same courseware read-only", async () => {
     await invoke("authLogout");
     await expect.poll(async () => (await invoke("coursewareOnlineState")).status).toBe("closed");
-    assert(!app.context().pages().flatMap(target => target.frames()).some(frame => frame.url() === `${origin}/docs-online-host.html`));
     await login("viewer"); await teamPanel();
-    await expect(page.getByRole("button", { name: "加入在线编辑", exact: true })).toHaveCount(0);
-  });
-  await step("Viewer cannot bypass the absent UI action through the production Main online-open IPC", async () => {
-    const before = docsEvents.length;
-    const result = await invokeResult("coursewareOnlineOpen", { ownerId: randomUUID(), projectId });
-    const state = await invoke("coursewareOnlineState");
-    assert.equal(state.status, "error"); assert.equal(state.errorCode, "COURSEWARE_ONLINE_READ_ONLY");
-    assert.equal(docsEvents.length, before);
-    report.viewerRefusal = { ipcOk: result.ok, errorCode: state.errorCode, platformIssuedViewConfig: issued.at(-1)?.userId === accounts.viewer.userId };
+    const frame = await opened();
+    assert.equal(await frame.evaluate(() => window.__docsFixture.config.mode), "view");
+    await expect(page.locator(".courseware-online-editor header").getByText("只读", { exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: /准备在线编辑|含讲解词准备|预览播放/u })).toHaveCount(0);
   });
   }
   }
   if (!mountOnly && !ownerPreparation && !onlineTeaching && !onlinePublication) {
-  await step("An unconfigured deployment disables the real join action and leaves the team list usable", async () => {
+  await step("An unconfigured deployment shows that editing is unavailable and leaves the team list usable", async () => {
     await stop(); await start(false); await login("owner");
     await invoke("projectSet", workspace);
     sessionId = (await invoke("sessionCreate", { title: "Unavailable deployment", projectPath: workspace })).session.id;
     await teamPanel();
     assert.equal((await invoke("coursewareOnlineState")).available, false);
-    await expect(page.getByRole("button", { name: "加入在线编辑", exact: true })).toBeDisabled();
-    await expect(page.getByRole("button", { name: "预览播放", exact: true })).toBeEnabled();
+    await page.locator(`[data-team-project="${projectId}"]`).click();
+    await expect(page.locator(".courseware-online-editor [role='alert']")).toBeVisible();
+    await expect(page.getByRole("button", { name: "预览播放", exact: true })).toHaveCount(0);
     await page.screenshot({ path: join(output, "deployment-unavailable.png") });
   });
   }

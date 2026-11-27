@@ -29,7 +29,7 @@ export function registerCoursewareOnlineIpc(input: {
     emit: state => input.sendToRenderer(IPC.event.coursewareOnlineState, state),
     onAccessEnded: invalidateOnlineOperations,
     authorize: () => input.authSession.getCoursewarePrincipal(),
-    join: (projectId, signal, clientId) => input.getPreparation?.()?.join(projectId, signal, clientId) ?? input.authSession.joinCoursewareOnline(projectId, signal, clientId),
+    join: (projectId, signal, clientId) => input.authSession.getCoursewareOnlineClient().open(projectId, signal, clientId),
     client: () => input.authSession.getCoursewareOnlineClient(),
   });
   const teaching = new CoursewareOnlineTeachingCoordinator({

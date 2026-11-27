@@ -27,6 +27,7 @@ function fixture(name = "CoursewareOnlineEditor", options = {}) {
     onCoursewareOnlineState(listener) { online.add(listener); return () => online.delete(listener); },
     onAuthChanged(listener) { auth.add(listener); return () => auth.delete(listener); },
     async coursewareTeamProjects() { calls.push(["projects"]); return projects; },
+    async coursewareTeamPlay() { throw new Error("PLATFORM_46105"); },
     async coursewareTeamProjectCreate(title) {
       calls.push(["project-create", title]);
       projects.push({ projectId: "project-created", title, role: "OWNER", ownerUserId: 1 });
@@ -117,7 +118,8 @@ test("owner names a team project, grants a searched member permission, then revo
   await f.settle();
   assert(f.calls.some(call => call[0] === "project-create" && call[1] === "Fractions"));
   const row = f.nodes().filter(node => node.type === "article").at(-1);
-  assert.equal(row.props.children[0].props.children[0].props.children, "Fractions");
+  const heading = row.props.children[0];
+  assert.equal(heading.props.children[0].props.children[0].props.children, "Fractions");
   const manage = row.props.children.find(node => node?.props?.className === "team-project-members").props.children[0];
   manage.props.onClick();
   await f.settle();
@@ -150,8 +152,8 @@ test("team list only offers eligible members an explicit join; return refreshes 
   assert.equal(f.calls.filter(call => call[0] === "open").length, 0);
   const rows = f.nodes().filter(node => node.type === "article");
   for (let index = 0; index < rows.length; index++) {
-    const children = rows[index].props.children.flat();
-    assert.equal(children.some(node => node?.type === "button" && node.props.children === "panel.onlineEditing.join"), index < 2);
+    const actions = rows[index].props.children.find(node => node?.props?.className === "team-project-actions");
+    assert.equal(!!actions?.props.children.some(node => node?.type === "button" && node.props.children === "panel.onlineEditing.join"), index < 2);
   }
   const joins = f.nodes().filter(node => node.type === "button" && node.props.children === "panel.onlineEditing.join");
   joins[0].props.onClick(); joins[1].props.onClick(); f.render();
@@ -169,6 +171,20 @@ test("only an Owner's online editor offers teaching-pause recovery controls", as
   const joins = f.nodes().filter(node => node.type === "button" && node.props.children === "panel.onlineEditing.join");
   joins[1].props.onClick(); f.render();
   assert.equal(f.nodes().find(node => node.type === "OnlineEditorShell").props.manageTeachingPause, false);
+  f.unmount();
+});
+
+test("unpublished preview feedback appears on the clicked project and names the channel", async () => {
+  const f = fixture("TeamProjectsTab"); await f.settle();
+  const playback = f.nodes().find(node => node.props?.className === "team-project-playback");
+  playback.props.children[0].props.onChange({ target: { value: "formal" } });
+  f.render();
+  const updatedPlayback = f.nodes().find(node => node.props?.className === "team-project-playback");
+  await updatedPlayback.props.children[1].props.onClick();
+  f.render();
+  const [owner, editor] = f.nodes().filter(node => node.type === "article");
+  assert.equal(owner.props.children.find(node => node?.props?.role === "alert")?.props.children, "该课件尚未正式发布。");
+  assert(!editor.props.children.some(node => node?.props?.role === "alert"));
   f.unmount();
 });
 
@@ -230,9 +246,10 @@ test("errors stay generic; explicit retry closes the old owner and discards its 
 test("fixed error states distinguish inactive and read-only sessions without displaying arbitrary server details", async () => {
   for (const [errorCode, key] of [["PLATFORM_46200", "inactive"], ["COURSEWARE_ONLINE_PLATFORM_46200", "inactive"], ["COURSEWARE_ONLINE_SESSION_INACTIVE", "inactive"],
     ["COURSEWARE_ONLINE_READ_ONLY", "readOnly"], ["COURSEWARE_ONLINE_ACCESS_CHANGED", "accessChanged"], ["token-private-url", "error"]]) {
-    const f = fixture(), open = f.opens[0];
+    const f = fixture("CoursewareOnlineEditor", { manageTeachingPause: true }), open = f.opens[0];
     f.event({ ...state(open.ownerId, open.projectId, "error"), errorCode }); f.render();
     assert(f.nodes().some(node => node.props?.role === "alert" && node.props.children === `panel.onlineEditing.${key}`));
+    assert(!f.nodes().some(node => node.props?.children === "panel.onlineSource.savedScope"));
     assert(!JSON.stringify(f.nodes()).includes(errorCode)); f.unmount();
   }
   const f = fixture(); f.opens[0].resolve({ available: false, ownerId: null, projectId: null, status: "closed" }); await f.settle();

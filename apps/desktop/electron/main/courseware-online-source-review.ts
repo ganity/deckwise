@@ -102,7 +102,7 @@ export class CoursewareOnlineSourceReviewCoordinator {
           pause.teaching.mappingRevision, pin.abort.signal));
         if (!equal(mapping.source, binding.source)) throw changed();
         await this.assertFrozen(pin);
-        const requestId = randomUUID(), timeout = AbortSignal.any([pin.abort.signal, AbortSignal.timeout(90_000)]);
+        const requestId = randomUUID(), timeout = AbortSignal.any([pin.abort.signal, AbortSignal.timeout(600_000)]);
         pin.saveRequestId = requestId;
         let saved = await this.step(pin, pin.client.requestBarrierForceSave(binding.projectId, binding.sessionEpoch,
           barrier.barrierId, requestId, binding.documentKey, timeout));
@@ -119,7 +119,7 @@ export class CoursewareOnlineSourceReviewCoordinator {
         pin.target = { source: { revision: randomUUID(), sha256: target.receipt.sha256 }, byteLength: target.receipt.byteLength,
           sessionEpoch: binding.sessionEpoch, callbackId: saved.callbackId };
         pin.files = await stageOnlineSourceFiles({ getHost: this.options.getHost, workspace, sessionId,
-          original: { source: binding.source, bytes: original.bytes }, target: { source: pin.target.source, bytes: target.bytes },
+          original: { ...original, source: binding.source }, target: { ...target, source: pin.target.source },
           signal: pin.abort.signal, assertCurrent: () => this.check(pin) });
         await this.check(pin);
         const baseline = await pin.files.withParsed("original", async (host, jobId) => {

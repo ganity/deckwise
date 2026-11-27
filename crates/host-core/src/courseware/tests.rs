@@ -215,9 +215,9 @@ fn pilot_input_boundary_is_inclusive() {
     let temp = tempfile::tempdir().unwrap();
     let file = temp.path().join("limit.pptx");
     let handle = std::fs::File::create(&file).unwrap();
-    handle.set_len(50 * 1024 * 1024).unwrap();
+    handle.set_len(100 * 1024 * 1024).unwrap();
     assert!(open_source(temp.path(), &file).is_ok());
-    handle.set_len(50 * 1024 * 1024 + 1).unwrap();
+    handle.set_len(100 * 1024 * 1024 + 1).unwrap();
     assert!(open_source(temp.path(), &file).is_err());
 }
 

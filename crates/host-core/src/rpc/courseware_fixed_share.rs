@@ -34,6 +34,8 @@ struct Params {
     intent_id: Option<String>,
     #[serde(default)]
     receipt_aware: bool,
+    #[serde(default)]
+    resumable_upload: bool,
 }
 
 fn valid_id(value: &str) -> bool {
@@ -93,17 +95,18 @@ pub(super) async fn handle(
     method: &str,
     params: Value,
 ) -> Result<Value, JsonRpcError> {
-    let has_receipt_aware = params.get("receiptAware").is_some();
+    let has_prepare_option = params.get("receiptAware").is_some() || params.get("resumableUpload").is_some();
     let p: Params = serde_json::from_value(params)
         .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
     if !valid_id(&p.session_id)
         || !hash(&p.principal_key)
-        || (method != "courseware.fixedShare.prepare" && has_receipt_aware)
+        || (method != "courseware.fixedShare.prepare" && has_prepare_option)
+        || (p.resumable_upload && !p.receipt_aware)
         || (method == "courseware.fixedShare.prepare"
             && (p.selection.is_none() || p.intent_id.is_some()))
         || (method == "courseware.fixedShare.get"
             && (p.selection.is_some() || p.intent_id.is_some()))
-        || (method == "courseware.fixedShare.complete"
+        || (matches!(method, "courseware.fixedShare.complete" | "courseware.fixedShare.markSubmitted")
             && (p.selection.is_some()
                 || p.intent_id
                     .as_ref()
@@ -131,9 +134,15 @@ pub(super) async fn handle(
         match method {
             "courseware.fixedShare.get" => Ok(json!({ "intent": current })),
             "courseware.fixedShare.prepare" => {
-                anyhow::ensure!(current.as_ref().is_none_or(|intent| intent.state == "bound"),
-                    "Courseware share result is unknown; query the existing intent before sharing again");
                 let selection = p.selection.unwrap();
+                if let Some(intent) = &current {
+                    if intent.state == "uploading" && p.resumable_upload && intent.selection == selection {
+                        return Ok(json!({ "intent": intent }));
+                    }
+                    anyhow::ensure!(intent.state != "unknown",
+                        "Courseware share result is unknown; query the existing intent before sharing again");
+                    anyhow::ensure!(intent.state == "bound", "Finish the current courseware share before sharing another version");
+                }
                 anyhow::ensure!(
                     valid_id(&selection.project_id)
                         && valid_id(&selection.snapshot_id)
@@ -152,7 +161,7 @@ pub(super) async fn handle(
                 let intent = Intent {
                     intent_id: uuid::Uuid::new_v4().to_string(),
                     selection,
-                    state: "unknown".into(),
+                    state: if p.resumable_upload { "uploading" } else { "unknown" }.into(),
                     receipt_aware: p.receipt_aware,
                 };
                 state
@@ -161,10 +170,22 @@ pub(super) async fn handle(
                 state.db.source_adoption_barrier()?;
                 Ok(json!({ "intent": intent }))
             }
+            "courseware.fixedShare.markSubmitted" => {
+                let mut intent = current.ok_or_else(|| anyhow!("Fixed share intent not found"))?;
+                anyhow::ensure!(
+                    Some(&intent.intent_id) == p.intent_id.as_ref() && intent.state == "uploading",
+                    "Fixed share upload changed"
+                );
+                task(&state.db, &workspace, &p.session_id, &intent.selection)?;
+                intent.state = "unknown".into();
+                state.db.kv_set(NAMESPACE, &key, &serde_json::to_value(&intent)?)?;
+                state.db.source_adoption_barrier()?;
+                Ok(json!({ "intent": intent }))
+            }
             "courseware.fixedShare.complete" => {
                 let mut intent = current.ok_or_else(|| anyhow!("Fixed share intent not found"))?;
                 anyhow::ensure!(
-                    Some(&intent.intent_id) == p.intent_id.as_ref(),
+                    Some(&intent.intent_id) == p.intent_id.as_ref() && intent.state != "uploading",
                     "Fixed share intent changed"
                 );
                 let tx = state.db.conn().unchecked_transaction()?;

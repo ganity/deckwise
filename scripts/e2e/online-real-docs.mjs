@@ -38,9 +38,9 @@ export async function runRealDocs() {
     localAuthAndPlatformFixture: true, localSignedCallbackStorageFixture: true,
     paidCalls: false, packaged: false, sandbox: "--no-sandbox", reads };
   let app, page, browser, peer, server, sessionId, nativePage;
-  const projectId = randomUUID(); let documentKey = randomUUID(), epoch = 1, sourceFilename = "source.pptx";
+  const groupId = randomUUID(), projectId = randomUUID(); let documentKey = randomUUID(), epoch = 1, sourceFilename = "source.pptx";
   const ownedKeys = new Set([documentKey]);
-  const revision = randomUUID(); let sourceSha;
+  let revision = randomUUID(), sourceSha;
   const sign = claims => {
     const parts = [Buffer.from('{"alg":"HS256","typ":"JWT"}').toString("base64url"), Buffer.from(JSON.stringify(claims)).toString("base64url")];
     return `${parts.join(".")}.${createHmac("sha256", secret).update(parts.join(".")).digest("base64url")}`;
@@ -53,8 +53,9 @@ export async function runRealDocs() {
       if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) return false;
       const header = JSON.parse(Buffer.from(parts[0], "base64url")); if (header.alg !== "HS256") return false;
       const claims = JSON.parse(Buffer.from(parts[1], "base64url")), { token: _token, ...unsigned } = body;
-      const { iat, exp, ...signed } = claims;
+      const { iat, exp, operation, ...signed } = claims;
       return (exp === undefined || exp > Date.now() / 1000) && (iat === undefined || iat <= Date.now() / 1000 + 30) &&
+        (operation === undefined || operation === "callback") &&
         isDeepStrictEqual(claims.payload ?? signed, unsigned);
     } catch { return false; }
   };
@@ -116,7 +117,7 @@ export async function runRealDocs() {
     return target;
   }
   async function openDesktop() {
-    await page.getByRole("button", { name: "加入在线编辑", exact: true }).click();
+    await page.locator(`[data-team-project="${projectId}"]`).click();
     nativePage = await findNativePage();
     await expect.poll(async () => (await invoke("coursewareOnlineState")).status, { timeout: 60_000 }).toBe("ready");
     await expect.poll(async () => { try { return (await nativeRead(nativePage)).totalSlides; } catch { return 0; } }, { timeout: 45_000 }).toBe(3);
@@ -128,14 +129,16 @@ export async function runRealDocs() {
     const gotIt = docsFrame.getByText(/^(Got it|知道了)$/).first();
     if (await gotIt.isVisible().catch(()=>false)) await gotIt.click();
     const plugin = pluginFrame(target); assert(plugin);
-    const selected = await plugin.evaluate(index => {
-      window.Asc.scope.w13ShapeIndex = index;
+    await docsFrame.evaluate(index => window.PE.getController("Main").api.goToPage(index), index);
+    await expect.poll(async () => (await nativeRead(target)).page).toBe(index + 1);
+    const selected = await plugin.evaluate(() => {
       return new Promise(done => window.Asc.plugin.callCommand(function () {
-        const shape = Api.GetPresentation().GetSlideByIndex(0).GetAllShapes().filter(shape => shape.GetDocContent()?.GetText())[Asc.scope.w13ShapeIndex];
+        const presentation = Api.GetPresentation();
+        const shape = presentation.GetSlideByIndex(presentation.GetCurSlideIndex()).GetAllShapes().find(shape => shape.GetDocContent()?.GetText());
         if (!shape || typeof shape.Select !== "function") return { error: "Native shape selection unavailable" };
         return { selected: shape.Select() === true };
       }, false, false, done));
-    }, index);
+    });
     assert(selected?.selected, JSON.stringify(selected));
     // Selection is setup only. All text mutations below are trusted keyboard events in the real native editor.
     await target.bringToFront();
@@ -155,8 +158,8 @@ export async function runRealDocs() {
         formats: ["es"], fileName: (_format, name) => `${name}.js` } } });
     for (const name of ["index.html", "config.json"]) await copyFile(join(office, "public/docs-community-plugin", name), join(output, "modules", name));
     await copyFile(process.env.DECKWISE_E2E_DOCS_PLUGINS_JS, join(output, "modules/plugins.js"));
-    const b90 = "/home/jhz/code/train/docs/validation/courseware/parallel/B/b90-online-mount-races-20261021/source.pptx";
-    await copyFile(b90, join(output, "source.pptx")); sourceSha = digest(await readFile(join(output, "source.pptx")));
+    const sourceFixture = resolve(launch.cwd, "../../packages/courseware-runtime/tests/fixtures/office-lineage-b7/source.pptx");
+    await copyFile(sourceFixture, join(output, "source.pptx")); sourceSha = digest(await readFile(join(output, "source.pptx")));
     report.source = { sha256: sourceSha, bytes: (await stat(join(output, "source.pptx"))).size };
     const main = await readFile(join(launch.cwd, "out/main/index.js"));
     const entry = await readFile(join(entryDist, "courseware-online.html"));
@@ -200,9 +203,24 @@ export async function runRealDocs() {
           if (route === "/auth/me") return send({ userId: 41, tenantId: 71, userName: "Synthetic real Docs actor A", tenantName: "Isolated fixture",
             role: "TEACHER", edition: "EDUCATION", pcAllowed: true });
           if (route === "/auth/logout") return send({});
-          if (route === "/courseware/team/projects") return send([{ projectId, ownerUserId: 41, role: "OWNER", createdAt: "2026-10-24T00:00:00Z" }]);
+          if (route === "/courseware/team/groups") return send([{ groupId, name: "Real Docs team", role: "OWNER",
+            memberCount: 2, archived: false }]);
+          if (route === "/courseware/team/projects") return send([{ projectId, groupId, title: "Real Docs PPTX", ownerUserId: 41, role: "OWNER", createdAt: "2026-10-24T00:00:00Z" }]);
+          if (route === `/courseware/team/projects/${projectId}/sources/current`) return send(null, 46402);
+          if (route === `/courseware/team/projects/${projectId}/teaching`) return send(null, 46606);
+          if (route === `/courseware/team/projects/${projectId}/editing-session/${epoch}/write-pauses/current`) return send(null);
+          if (route === `/courseware/team/projects/${projectId}/editing-session/${epoch}/native-barriers/current`) return send(null);
           if (route === `/courseware/team/projects/${projectId}/editing-session` && request.method === "GET") return send({ projectId, epoch, sessionId: documentKey, active: true });
-          if (route === `/courseware/team/projects/${projectId}/editing-session/${epoch}/editor-config` && request.method === "POST") return send(offer(41));
+          if (route === `/courseware/team/projects/${projectId}/editing-session/open` && request.method === "POST") {
+            const saved = callbacks.find(item => item.key === documentKey && item.status === 2 && item.saved);
+            if (saved) {
+              report.originalKey = documentKey;
+              documentKey = randomUUID(); epoch++; revision = randomUUID(); sourceFilename = saved.saved;
+              ownedKeys.add(documentKey);
+              sourceSha = saved.sha256; report.reopenedKey = documentKey;
+            }
+            return send(offer(41));
+          }
           throw new Error(`Unexpected Platform fixture request ${request.method} ${route}`);
         }
         if (path === "/peer.html") { response.setHeader("content-type", "text/html"); return response.end('<html><body style="margin:0"><iframe id="entry" style="width:100vw;height:100vh;border:0"></iframe></body></html>'); }
@@ -252,14 +270,10 @@ export async function runRealDocs() {
     const qr = await invoke("authStartQr"); await invoke("authPollQr", { ticket: qr.ticket });
     await page.waitForFunction(() => Boolean(window.__PI_DESKTOP__));
     await invoke("projectSet", workspace); sessionId = (await invoke("sessionCreate", { title: "Real Docs integration", projectPath: workspace })).session.id;
-    await page.evaluate(async id => {
-      window.__PI_CAPTURE__ = true; await window.__PI_DESKTOP__.selectSession(id);
-      window.__PI_DESKTOP__.openNewWorkPanelTab(); await window.__PI_DESKTOP__.setWorkPanelWidth(1100);
-    }, sessionId);
-    await page.locator('[data-work-panel-launcher-item="team-projects"]').last().click();
+    await page.locator(`[data-team-project="${projectId}"]`).waitFor();
     await step("Current Desktop team action joins the official Docs engine with its real native plugin", async () => {
       await openDesktop(); const first = await nativeRead(nativePage); reads.push({ actor: "A", phase: "baseline", ...first });
-      assert(JSON.stringify(first).includes("CHAT_REPLACED_IN_OFFICE"));
+      assert(JSON.stringify(first).includes("Original first page"));
       await expect.poll(() => app.evaluate(() => globalThis.__w13NativeOnlineEvents.some(event => event.type === "mounted" && event.canReadText === true)),
         { timeout: 35_000 }).toBe(true);
       report.nativeOnlineEvents = await app.evaluate(() => globalThis.__w13NativeOnlineEvents);
@@ -290,7 +304,7 @@ export async function runRealDocs() {
         window.onlineMessages = [];
         window.addEventListener("message", event => {
           if (event.source !== frame.contentWindow || event.origin !== fixture || event.data?.channelId !== channelId) return;
-          const data = event.data; window.onlineMessages.push({ type: data.type, code: data.code, canReadText: data.canReadText });
+          const data = event.data; window.onlineMessages.push({ type: data.type, code: data.code, canReadText: data.canReadText, dirty: data.dirty });
           if (data.type === "entry-ready") frame.contentWindow.postMessage({ protocol: "deckwise-docs-online/1", channelId, requestId, type: "open",
             generation: 1, projectId: launch.projectId, sessionEpoch: launch.sessionEpoch, documentKey: launch.documentKey, docsUserId: launch.docsUserId,
             configJson: launch.configJson, expiresAtEpochMillis: launch.expiresAtEpochMillis }, fixture);
@@ -325,15 +339,22 @@ with zipfile.ZipFile(p) as z:
  assert 'W13_REAL_DESKTOP_ACTOR_A' in text and 'W13_REAL_BROWSER_ACTOR_B' in text
  print(json.dumps({'slides':slides,'sha256':hashlib.sha256(open(p,'rb').read()).hexdigest(),'bothKeyboardEditsPresent':True}))`, join(output, report.saved.saved)], { encoding: "utf8" }));
     });
-    await step("Closing both actors and reopening the downloaded saved bytes under a new key retains both edits", async () => {
-      await peer.close();
+    await step("The other actor keeps editing after the Desktop closes, and reopening restores the final archived edits", async () => {
       await page.locator(".courseware-online-editor header button").last().click();
       await expect.poll(async () => (await invoke("coursewareOnlineState")).status).toBe("closed");
-      report.originalKey = documentKey; documentKey = randomUUID(); epoch++; sourceFilename = report.saved.saved;
-      ownedKeys.add(documentKey);
-      sourceSha = report.saved.sha256; report.reopenedKey = documentKey;
-      await openDesktop(); const reopened = await nativeRead(nativePage); reads.push({ actor: "A", phase: "reopened-saved-bytes", ...reopened });
-      assert(JSON.stringify(reopened).includes("W13_REAL_DESKTOP_ACTOR_A") && JSON.stringify(reopened).includes("W13_REAL_BROWSER_ACTOR_B"));
+      const messageIndex = await peer.evaluate(() => window.onlineMessages.length);
+      await keyboardReplace(peer, 2, "W13_REAL_BROWSER_AFTER_DESKTOP_EXIT");
+      await expect.poll(() => peer.evaluate(index => {
+        const updates = window.onlineMessages.slice(index).filter(message => message.type === "state");
+        return updates.some(message => message.dirty === true) && updates.at(-1)?.dirty === false;
+      }, messageIndex), { timeout: 30_000 }).toBe(true);
+      await peer.close();
+      await expect.poll(() => callbacks.some(item => item.key === documentKey && item.status === 2 && item.saved), { timeout: 75_000 }).toBe(true);
+      await openDesktop(); assert.notEqual(report.originalKey, report.reopenedKey);
+      const reopened = await nativeRead(nativePage); reads.push({ actor: "A", phase: "reopened-saved-bytes", ...reopened });
+      for (const marker of ["W13_REAL_DESKTOP_ACTOR_A", "W13_REAL_BROWSER_ACTOR_B", "W13_REAL_BROWSER_AFTER_DESKTOP_EXIT"]) {
+        assert(JSON.stringify(reopened).includes(marker), marker);
+      }
       await nativePage.screenshot({ path: join(output, "desktop-reopened-saved.png") });
     });
     assert.deepEqual(errors, []); report.status = "PASS";

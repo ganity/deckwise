@@ -136,7 +136,7 @@ impl ReviewCache {
             uuid::Uuid::parse_str(&target.source.revision)
                 .is_ok_and(|id| id.to_string() == target.source.revision)
                 && target.source.sha256 == parsed.sha256
-                && (1..=20 * 1024 * 1024).contains(&target.byte_length)
+                && (1..=MAX_PARSE_INPUT_BYTES).contains(&target.byte_length)
                 && (1..=9_007_199_254_740_991).contains(&target.session_epoch)
                 && target.callback_id.len() == 64
                 && target

@@ -131,6 +131,7 @@ export type AppState = {
   createProjectDialogOpen: boolean;
   newTaskDialog: { projectPath: string } | null;
   coursewareTeamAssignmentSessionId?: string;
+  coursewareTeamRevision?: number;
   openNewTaskDialog: (options?: { projectPath?: string | null }) => Promise<void>;
   closeNewTaskDialog: () => void;
   activeProjectPath?: string;

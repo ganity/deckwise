@@ -6,6 +6,7 @@ import * as util from "node:util";
 import * as crypto from "node:crypto";
 import { createRequire } from "node:module";
 import * as shared from "@pi-desktop/shared";
+import * as runtime from "@pi-desktop/courseware-runtime/node";
 
 const require = createRequire(import.meta.url);
 function load(source, dependencies) {
@@ -22,6 +23,7 @@ function load(source, dependencies) {
 const office = load(await fs.readFile(new URL("../electron/main/office-file.ts", import.meta.url), "utf8"), { "@pi-desktop/shared": shared });
 const transport = load(await fs.readFile(new URL("../electron/main/courseware-online-editing.ts", import.meta.url), "utf8"), {
   "node:util": util, "node:crypto": crypto, "./office-file": office, "@pi-desktop/shared": shared,
+  "@pi-desktop/courseware-runtime/node": runtime,
 });
 const { CoursewareOnlineEditingClient } = transport;
 const projectId = "e53fe140-6154-4aa2-8d04-25348952b700";
@@ -88,6 +90,10 @@ test("editing entry refuses the server's signed Viewer configuration without gra
   await assert.rejects(f.client.join(projectId), /COURSEWARE_ONLINE_READ_ONLY/);
   assert.equal(f.calls.length, 2);
   assert(!f.calls.some(([url]) => url.endsWith("document-binding")));
+  const direct = setup(() => json(issued));
+  assert.deepEqual(await direct.client.open(projectId), issued);
+  assert.equal(direct.calls.length, 1);
+  assert(direct.calls[0][0].endsWith("/editing-session/open"));
 });
 
 test("a signed launch cannot swap source binding, native user, key, epoch, payload or expiry", async () => {
@@ -165,7 +171,7 @@ test("current source accepts exact upload and final-save provenance, and only no
   }
   for (const mutate of [v => { v.projectId = documentKey; }, v => { v.source.revision = "bad"; },
     v => { v.source.sha256 = "A".repeat(64); }, v => { v.requestId = "bad"; }, v => { v.byteLength = 0; },
-    v => { v.byteLength = 20 * 1024 * 1024 + 1; }, v => { v.sessionEpoch = -1; },
+    v => { v.byteLength = shared.COURSEWARE_MAX_TEAM_PPTX_BYTES + 1; }, v => { v.sessionEpoch = -1; },
     v => { v.callbackId = "c".repeat(64); }, v => { v.sessionEpoch = 4; }, v => { v.unexpected = true; }]) {
     const value = sourceVersion(); mutate(value);
     await assert.rejects(setup(() => json(value)).client.currentSource(projectId), /INVALID_RESPONSE/);
@@ -208,7 +214,7 @@ test("invalid source uploads and malformed source CAS never resolve a token or s
   for (const mutate of [v => { v.requestId = "bad"; }, v => { v.expectedSourceRevision = null; },
     v => { v.expectedSourceRevision = ""; }, v => { v.sourceSha256 = "A".repeat(64); },
     v => { v.sourceSha256 = "d".repeat(64); }, v => { v.bytes = Buffer.alloc(0); },
-    v => { v.bytes = Buffer.alloc(20 * 1024 * 1024 + 1); }, v => { v.bytes = new Uint8Array(pptx); },
+    v => { v.bytes = Buffer.alloc(100 * 1024 * 1024 + 1); }, v => { v.bytes = new Uint8Array(pptx); },
     v => { v.bytes = Buffer.from("PK[Content_Types].xmlword/document.xml"); v.sourceSha256 = hash(v.bytes); },
     v => { v.filename = "../Lesson.pptx"; }, v => { v.filename = "Lesson.pptx\r\nInjected: yes"; },
     v => { v.filename = "Lesson.pdf"; }, v => { v.extra = true; }]) {
@@ -224,8 +230,8 @@ test("invalid source uploads and malformed source CAS never resolve a token or s
   assert.equal(tokens, 0);
 });
 
-test("20 MiB is inclusive and upload, reviewed start, bind, and join preserve exact order and fresh authentication", async () => {
-  const boundary = Buffer.alloc(20 * 1024 * 1024); pptx.copy(boundary);
+test("100 MiB is inclusive and upload, reviewed start, bind, and join preserve exact order and fresh authentication", async () => {
+  const boundary = Buffer.alloc(100 * 1024 * 1024); pptx.copy(boundary);
   const large = uploadInput(); large.bytes = boundary; large.sourceSha256 = hash(boundary);
   const boundaryReceipt = { ...sourceVersion(), byteLength: boundary.length, source: { revision: sourceRevision, sha256: large.sourceSha256 } };
   const boundaryClient = setup((_url, init) => { assert.equal(init.body.get("source").size, boundary.length); return json(boundaryReceipt); });
@@ -410,7 +416,7 @@ test("archive requires matching immutable archived bytes and a bounded safe Main
   for (const mutate of [v => { v.receipt.key = projectId; }, v => { v.receipt.callbackId = "b".repeat(64); },
     v => { v.receipt.sessionEpoch++; }, v => { v.receipt.documentStatus = 7; }, v => { v.receipt.documentStatus = "6"; },
     v => { v.receipt.state = "event"; }, v => { v.receipt.sha256 = null; }, v => { v.receipt.byteLength = 0; },
-    v => { v.receipt.byteLength = 20 * 1024 * 1024 + 1; }, v => { v.receipt.extra = true; }, v => { v.extra = true; },
+    v => { v.receipt.byteLength = 1024 * 1024 * 1024 + 1; }, v => { v.receipt.extra = true; }, v => { v.extra = true; },
     ...["javascript:alert(1)", "file:///private", "http://storage.test/file", "https://u:p@storage.test/file", "https://storage.test/file#x",
       "https://storage.test/\r\nsecret", `https://storage.test/${"x".repeat(8200)}`].map(url => v => { v.downloadUrl = url; })]) {
     const value = archive(); mutate(value);
@@ -768,7 +774,7 @@ test("source review inputs reject invalid identity, baseline, unreviewed pages, 
 test("source review responses bind source bytes, mapping order, baseline and server generated teaching revision", async () => {
   for (const mutate of [v => { v.snapshotId = sourceRevision; }, v => { v.sessionEpoch = 0; },
     v => { v.forceSaveRequestId = "bad"; }, v => { v.callbackId = "bad"; }, v => { v.sourceByteLength = 0; },
-    v => { v.sourceByteLength = 20 * 1024 * 1024 + 1; }, v => { v.baselineSourceRevision = v.snapshotId; },
+    v => { v.sourceByteLength = 1024 * 1024 * 1024 + 1; }, v => { v.baselineSourceRevision = v.snapshotId; },
     v => { v.baselineTeachingRevision = "bad"; }, v => { v.teaching.project.projectId = documentKey; },
     v => { v.teaching.project.source.revision = sourceRevision; }, v => { v.teaching.project.source.sha256 = "b".repeat(64); },
     v => { v.teaching.project.teachingRevision = v.baselineTeachingRevision; },
@@ -824,7 +830,7 @@ test("callback download rejects wrong hash, short/long/oversized bodies, false l
   for (const response of [() => new Response(Buffer.from("X".repeat(pptx.length))), () => new Response(pptx.subarray(0, pptx.length - 1)),
     () => new Response(Buffer.concat([pptx, Buffer.from("extra")])),
     () => new Response(pptx, { headers: { "content-length": String(pptx.length + 1) } }),
-    () => new Response(pptx, { headers: { "content-length": String(20 * 1024 * 1024 + 1) } }),
+    () => new Response(pptx, { headers: { "content-length": String(100 * 1024 * 1024 + 1) } }),
     () => new Response(pptx, { headers: { "content-length": "invalid" } }), () => new Response("", { status: 503 })]) {
     const f = setup(url => url.startsWith("https://platform.test/") ? json(downloadableArchive()) : response());
     await assert.rejects(f.client.downloadCallbackArchive(projectId, 4, "c".repeat(64), documentKey), /INVALID_RESPONSE|HTTP_503/);
@@ -834,7 +840,7 @@ test("callback download rejects wrong hash, short/long/oversized bodies, false l
   metadata.receipt.sha256 = hash(bad); metadata.receipt.byteLength = bad.length;
   await assert.rejects(setup(url => url.startsWith("https://platform.test/") ? json(metadata) : new Response(bad)).client
     .downloadCallbackArchive(projectId, 4, "c".repeat(64), documentKey), /INVALID_RESPONSE/);
-  const oversized = downloadableArchive(); oversized.receipt.byteLength = 20 * 1024 * 1024 + 1;
+  const oversized = downloadableArchive(); oversized.receipt.byteLength = 1024 * 1024 * 1024 + 1;
   const f = setup(() => json(oversized));
   await assert.rejects(f.client.downloadCallbackArchive(projectId, 4, "c".repeat(64), documentKey), /INVALID_RESPONSE/); assert.equal(f.calls.length, 1);
 });
@@ -1190,7 +1196,7 @@ test("original source download uses exact immutable revision and isolates the sh
 
 test("original source rejects foreign or malformed metadata and unsafe URLs before fetching storage", async () => {
   for (const mutate of [v => { v.version.projectId = documentKey; }, v => { v.version.source.revision = requestId; },
-    v => { v.version.source.sha256 = "invalid"; }, v => { v.version.byteLength = 0; }, v => { v.version.byteLength = 20 * 1024 * 1024 + 1; },
+    v => { v.version.source.sha256 = "invalid"; }, v => { v.version.byteLength = 0; }, v => { v.version.byteLength = shared.COURSEWARE_MAX_TEAM_PPTX_BYTES + 1; },
     v => { v.version.callbackId = "c".repeat(64); }, v => { v.version.extra = true; }, v => { v.extra = true; },
     ...["file:///etc/passwd", "http://external.invalid/source.pptx", "https://user:password@storage.test/a", "https://storage.test/a#fragment", "https://storage.test/a\n", "x".repeat(8193)]
       .map(url => v => { v.downloadUrl = url; })]) {

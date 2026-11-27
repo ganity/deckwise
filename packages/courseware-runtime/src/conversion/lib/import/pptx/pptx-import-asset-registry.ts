@@ -1,6 +1,7 @@
 import { createHash } from 'crypto';
-import { promises as fs } from 'fs';
+import { createWriteStream, promises as fs } from 'fs';
 import path from 'path';
+import { pipeline } from 'node:stream/promises';
 import sharp from 'sharp';
 
 
@@ -50,6 +51,44 @@ export class PptxImportAssetRegistry {
     return task;
   }
 
+  registerMediaStream(input: {
+    assetType: 'video' | 'audio';
+    sourceKey: string;
+    mimeType: string;
+    ext?: string;
+    bytes: number;
+    stream: () => AsyncIterable<Buffer>;
+  }): Promise<string> {
+    const cached = this.bySourceKey.get(input.sourceKey);
+    if (cached) return cached;
+
+    const task = (async () => {
+      this.reservedBytes += input.bytes;
+      this.assertWithinBudget();
+      await fs.mkdir(this.assetDir, { recursive: true });
+      const tempDir = await fs.mkdtemp(path.join(this.assetDir, '.media-'));
+      const tempFile = path.join(tempDir, 'asset');
+      try {
+        const hash = createHash('sha1');
+        async function* hashStream() {
+          for await (const chunk of input.stream()) {
+            hash.update(chunk);
+            yield chunk;
+          }
+        }
+        await pipeline(hashStream(), createWriteStream(tempFile, { flags: 'wx' }));
+        this.reservedBytes -= input.bytes;
+        return await this.persistByChecksum(input, hash.digest('hex'), input.bytes, (target) =>
+          fs.rename(tempFile, target),
+        );
+      } finally {
+        await fs.rm(tempDir, { recursive: true, force: true });
+      }
+    })();
+    this.bySourceKey.set(input.sourceKey, task);
+    return task;
+  }
+
   private async persistAsset(input: {
     assetType: PptxImportAssetType;
     sourceKey: string;
@@ -62,35 +101,46 @@ export class PptxImportAssetRegistry {
       ? normalizedInput.buffer
       : Buffer.from(normalizedInput.buffer);
     const checksum = createHash('sha1').update(buffer).digest('hex');
+    return this.persistByChecksum(normalizedInput, checksum, buffer.length, (target) =>
+      fs.writeFile(target, buffer),
+    );
+  }
+
+  private persistByChecksum(
+    input: { assetType: PptxImportAssetType; mimeType: string; ext?: string },
+    checksum: string,
+    bytes: number,
+    write: (target: string) => Promise<unknown>,
+  ): Promise<string> {
     const ext = normalizeExtension(
-      normalizedInput.ext,
-      normalizedInput.mimeType,
-      normalizedInput.assetType,
+      input.ext,
+      input.mimeType,
+      input.assetType,
     );
     // Placeholders encode type and content, not extension. JPEG/JPG aliases
     // with identical bytes must resolve to exactly one physical asset.
-    const checksumKey = `${normalizedInput.assetType}:${checksum}`;
+    const checksumKey = `${input.assetType}:${checksum}`;
     const existing = this.byChecksum.get(checksumKey);
     if (existing) {
       return existing;
     }
 
-    const assetId = `${normalizedInput.assetType}_${checksum.slice(0, 20)}`;
+    const assetId = `${input.assetType}_${checksum.slice(0, 20)}`;
     const assetPath = path.join(this.assetDir, `${assetId}.${ext}`);
     const metadataPath = path.join(this.assetDir, `${assetId}.json`);
     const metadata: RegisteredAssetMetadata = {
-      assetType: normalizedInput.assetType,
-      mimeType: normalizedInput.mimeType,
+      assetType: input.assetType,
+      mimeType: input.mimeType,
       ext,
       checksum,
     };
     const metadataJson = JSON.stringify(metadata);
     // Reserve before the first await so concurrent assets cannot each spend the same space.
-    this.reservedBytes += buffer.length + Buffer.byteLength(metadataJson);
+    this.reservedBytes += bytes + Buffer.byteLength(metadataJson);
     this.assertWithinBudget();
     const task = (async () => {
       await fs.mkdir(this.assetDir, { recursive: true });
-      await fs.writeFile(assetPath, buffer);
+      await write(assetPath);
       await fs.writeFile(metadataPath, metadataJson);
       return buildImportAssetPlaceholder(this.jobId, assetId);
     })();

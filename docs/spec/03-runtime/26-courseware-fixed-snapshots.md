@@ -105,7 +105,7 @@ mapping has exact fields `{revision,sourceRevision,sourceSha256,pages}`; each
 page is `{pageId,importPageId,objects:[{objectId,importElementId}]}`. Its source
 revision must equal the project's source revision, and its SHA must equal the
 project and the unchanged freshly parsed file. `sourceByteLength` must match
-the actual source bytes and be in 1..20 MiB. Unknown envelope/mapping fields,
+the actual source bytes and be in 1..100 MiB. Unknown envelope/mapping fields,
 partial mappings and missing parser identity reject.
 
 The parser job may read a private online-download input within the owning
@@ -153,7 +153,7 @@ canonical project, complete mapping, source archive or snapshot records:
 The baseline's `project` is the old canonical teaching. Its mapping is the
 complete exported `{revision,sourceSha256,pages}` shape without a redundant
 `sourceRevision`. Host checks its full ordered import page/object identities
-against a successful fresh parse of the original bytes, its hash and 1..20 MiB
+against a successful fresh parse of the original bytes, its hash and 1..100 MiB
 length, and teaching's logical page order. It keeps exactly one in-memory
 baseline, scoped to the persisted session and canonical workspace. The baseline
 expires after ten minutes, is lost on Host shutdown/restart, and can be explicitly
@@ -500,6 +500,14 @@ serializes config issuance, registration and admission freeze on the editing
 session row. Expired, disconnected, unavailable, revoked or unmanaged clients
 are not treated as held. Legacy signing permanently marks that epoch unmanaged.
 Legacy Platform launches remain usable for ordinary editing.
+
+Platform clears a member's page leases and invalidates registered editing
+mounts when that member is downgraded to viewer. Removal invalidates all of
+that member's mounts. Regranting access requires a new mount and a new page
+lease. A registered Desktop mount closes its native view and clears its review
+and teaching views when Platform explicitly denies its heartbeat. Temporary
+network failures preserve the mount. This closure does not attest to the Docs
+connection set or invalidate a JWT already issued to Docs.
 
 Owner resume releases the native barrier before resuming teaching. Clients resume
 only after observing that same barrier's explicit released state, which remains

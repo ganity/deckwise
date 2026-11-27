@@ -1,14 +1,24 @@
-import { join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { createReadStream } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { Readable } from "node:stream";
+import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { BrowserWindow, type IpcMain } from "electron";
+import { BrowserWindow, protocol, type IpcMain } from "electron";
 import type { CoursewareFixedBuildCoordinator } from "./courseware-fixed-build";
 import type { CoursewareMediaClient, CoursewareTeamFixedPlayback } from "./courseware-media";
 import { openCoursewareBuildFiles } from "./courseware-build-files";
 import type { MaicClassroom } from "@pi-desktop/courseware-runtime/node";
 
+export function registerCoursewarePlayerScheme() {
+  protocol.registerSchemesAsPrivileged([{ scheme: "deckwise-player", privileges: { standard: true, secure: true, stream: true } }]);
+}
+
 export const COURSEWARE_PLAYER_READ = "deckwise-fixed-player:read";
 type TeamMedia = Pick<CoursewareMediaClient, "getTeamFixedPlayback" | "downloadTeamFixedFile">;
 type CurrentPlayer = { window: BrowserWindow; previewId?: string; projectId?: string; buildId: string; url: string; locale: string;
+  disk: { token: string; abort: AbortController; directory?: string; videos: Map<string, { path: string; size: number; mime: string }> };
   files?: Awaited<ReturnType<typeof openCoursewareBuildFiles>>; teamPlayback?: CoursewareTeamFixedPlayback;
   canonical?: { classroom: MaicClassroom; readAsset(id: unknown): Promise<Uint8Array>; assertCurrent(): Promise<void> } };
 
@@ -45,7 +55,29 @@ export class CoursewarePlayerPreview {
         if (current.teamPlayback) {
           if (kind === "team-selection") return this.teamSelection(current);
           if (kind !== "team-file" || !this.teamMedia) throw new Error("Invalid team preview read");
-          const bytes = await this.teamMedia.downloadTeamFixedFile(current.teamPlayback, Reflect.get(payload, "path"));
+          const path = Reflect.get(payload, "path");
+          const file = current.teamPlayback.fixedBuild.files.find((entry) => entry.file.path === path)?.file;
+          if (!file) throw new Error("Invalid selected courseware file");
+          const large = file.byteLength > (file.path === "source.pptx" ? 100 : 128) * 1024 * 1024;
+          if (large && (file.path === "source.pptx" || file.mimeType.startsWith("video/"))) {
+            current.disk.directory ??= await mkdtemp(join(tmpdir(), "deckwise-player-"));
+            const name = basename(path);
+            const target = join(current.disk.directory, randomUUID() + "-" + name);
+            try {
+              await this.teamMedia.downloadTeamFixedFile(current.teamPlayback, path, current.disk.abort.signal, target);
+              current.disk.abort.signal.throwIfAborted();
+              if (file.path === "source.pptx") {
+                await rm(target);
+                return {};
+              }
+              current.disk.videos.set(name, { path: target, size: file.byteLength, mime: file.mimeType });
+              return { verifiedUrl: `deckwise-player://media/${current.disk.token}/${name}` };
+            } catch (error) {
+              if (current.disk.abort.signal.aborted) await rm(current.disk.directory, { recursive: true, force: true });
+              throw error;
+            }
+          }
+          const bytes = await this.teamMedia.downloadTeamFixedFile(current.teamPlayback, path, current.disk.abort.signal);
           if (this.current !== current || current.window.isDestroyed()) throw new Error("Courseware preview changed");
           return bytes;
         }
@@ -97,7 +129,7 @@ export class CoursewarePlayerPreview {
     await this.present({ projectId, buildId: playback.pointer.buildId, locale: String(locale), teamPlayback: playback }, generation, parent);
   }
 
-  private async present(source: Omit<CurrentPlayer, "window" | "url">, generation: number, parent: BrowserWindow): Promise<void> {
+  private async present(source: Omit<CurrentPlayer, "window" | "url" | "disk">, generation: number, parent: BrowserWindow): Promise<void> {
     if (generation !== this.generation || parent !== this.getParent() || parent.isDestroyed()) throw new Error("Courseware preview owner changed");
     const window = new BrowserWindow({ parent, width: 1100, height: 850, show: false,
       webPreferences: { preload: join(__dirname, "../preload/courseware-player.js"),
@@ -109,7 +141,8 @@ export class CoursewarePlayerPreview {
     const target = new URL(playerUrl);
     if (source.teamPlayback) target.searchParams.set("team", "1");
     const url = target.href;
-    const current = { ...source, window, url };
+    const disk: CurrentPlayer["disk"] = { token: randomUUID(), abort: new AbortController(), videos: new Map() };
+    const current = { ...source, window, url, disk };
     this.current = current;
     const invalidate = () => { if (this.current === current) this.close(); };
     parent.webContents.on("did-start-navigation", invalidate);
@@ -117,15 +150,46 @@ export class CoursewarePlayerPreview {
     window.webContents.on("will-navigate", (event) => event.preventDefault());
     window.webContents.on("will-attach-webview", (event) => event.preventDefault());
     window.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+    const playerProtocol = window.webContents.session.protocol;
+    playerProtocol.handle("deckwise-player", (request) => {
+      const url = new URL(request.url);
+      const [, token, name, extra] = url.pathname.split("/");
+      const file = url.hostname === "media" && token === disk.token && !extra && !url.search ? disk.videos.get(name) : undefined;
+      if (!file || this.current !== current || !["GET", "HEAD"].includes(request.method)) return new Response(null, { status: 404 });
+      const headers = new Headers({ "Content-Type": file.mime, "Accept-Ranges": "bytes", "Cache-Control": "no-store" });
+      const range = request.headers.get("range");
+      const match = range?.match(/^bytes=(\d*)-(\d*)$/u);
+      let start = 0, end = file.size - 1;
+      if (range) {
+        if (!match || !(match[1] || match[2])) {
+          headers.set("Content-Range", `bytes */${file.size}`);
+          return new Response(null, { status: 416, headers });
+        }
+        start = match[1] ? Number(match[1]) : Math.max(0, file.size - Number(match[2]));
+        end = match[1] && match[2] ? Math.min(end, Number(match[2])) : end;
+        if (!Number.isSafeInteger(start) || start > end) {
+          headers.set("Content-Range", `bytes */${file.size}`);
+          return new Response(null, { status: 416, headers });
+        }
+        headers.set("Content-Range", `bytes ${start}-${end}/${file.size}`);
+      }
+      headers.set("Content-Length", String(end - start + 1));
+      const body = request.method === "HEAD" ? null : Readable.toWeb(createReadStream(file.path, { start, end, signal: disk.abort.signal }));
+      return new Response(body as ReadableStream<Uint8Array> | null, { status: range ? 206 : 200, headers });
+    });
     window.webContents.session.webRequest.onBeforeRequest((details, callback) => {
       const target = new URL(details.url);
       const base = new URL(url);
       const dev = base.protocol !== "file:" && target.origin === base.origin;
       const bundled = base.protocol === "file:" && target.protocol === "file:" &&
         target.href.startsWith(new URL("./", base).href);
-      callback({ cancel: !(dev || bundled || ["blob:", "data:"].includes(target.protocol)) });
+      const media = target.protocol === "deckwise-player:" && details.webContentsId === window.webContents.id;
+      callback({ cancel: !(dev || bundled || media || ["blob:", "data:"].includes(target.protocol)) });
     });
     window.once("closed", () => {
+      disk.abort.abort();
+      playerProtocol.unhandle("deckwise-player");
+      if (disk.directory) void rm(disk.directory, { recursive: true, force: true }).catch(() => undefined);
       parent.webContents.removeListener("did-start-navigation", invalidate);
       if (this.current === current) { this.current = null; this.generation++; }
     });

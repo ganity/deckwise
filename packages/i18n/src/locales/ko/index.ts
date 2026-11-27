@@ -1607,6 +1607,7 @@ sklm: {
     close: "위젯 닫기",
   },
   panel: {
+    teamDirectory: en.panel.teamDirectory,
     onlineBarrier: {
       "title": "온라인 편집 일시 정지",
       "start": "편집을 일시 정지하고 확인",
@@ -1725,6 +1726,7 @@ sklm: {
       revoke: "접근 권한 취소",
     },
     onlineEditing: {
+      ...en.panel.onlineEditing,
       prepareWithTeaching: "Prepare with narration",
       prepareTeachingSummary: "Upload PPTX and initialize narration for {{pageCount}} pages ({{narrationCount}} speech segments).",
       prepareTeachingAudioSummary: "After confirmation, share {{count}} verified narration/music files with this team. Members can access them. Existing audio is reused without regeneration.",

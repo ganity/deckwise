@@ -16,8 +16,10 @@ import { loadCoursewareMedia } from "./fixtures/courseware-media-loader.mjs";
 
 const binary = process.env.DECKWISE_E2E_ONLINE_PREPARE_HOST;
 assert(binary, "Set DECKWISE_E2E_ONLINE_PREPARE_HOST to the newly built Host binary; this test never builds or falls back");
-const require = createRequire(import.meta.url), modules = new Map([["@pi-desktop/shared", shared]]);
-for (const name of ["fs-panel", "office-file", "ppt-editor-files", "courseware-source-files", "courseware-online-editing", "courseware-online-seed", "courseware-online-audio", "courseware-online-prepare"]) {
+const require = createRequire(import.meta.url), modules = new Map([["@pi-desktop/shared", shared],
+  ["@pi-desktop/courseware-runtime/node", await import("@pi-desktop/courseware-runtime/node")],
+  ["jszip", require("jszip")]]);
+for (const name of ["fs-panel", "office-file", "ppt-editor-files", "courseware-source-files", "courseware-online-editing", "courseware-online-seed", "courseware-online-audio", "courseware-native-package", "courseware-online-prepare"]) {
   const exports = {}, source = await fs.readFile(new URL(`../electron/main/${name}.ts`, import.meta.url), "utf8");
   new Function("require", "exports", ts.transpileModule(source, { compilerOptions: {
     target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS,

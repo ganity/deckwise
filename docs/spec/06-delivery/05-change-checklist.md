@@ -145,7 +145,7 @@ When changing this boundary, also verify:
   with valid timing/style/unit values, unique cue IDs/targets and same-page
   mapped targets; unsupported standalone effects and non-speech cues reject.
 - [ ] Archive download has no caller URL, token/cookie forwarding or redirects,
-  enforces the 20 MiB bound, verifies actual SHA/length/PPTX container, and
+  enforces the 100 MiB bound, verifies actual SHA/length/PPTX container, and
   discards late account/cancel results.
 - [ ] Logs identify the tested corrected source and actual new result count;
   pre-correction green logs and independent layer checks are not substituted

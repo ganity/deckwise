@@ -332,6 +332,17 @@ combined model × reasoning selection (§11).
 
 ## 3. Sidebar
 
+The sidebar groups courseware by team. Selecting a title opens it in WiseOffice
+with the current role from Platform. Member management sits next to the team
+name. Assigning an existing courseware item syncs its saved lesson to the team.
+Users play the lesson inside WiseOffice.
+
+In team management, an owner or administrator can share a seven-day invitation
+link with colleagues in the same organization. Recipients paste it into
+Accept invitation, see the group name, and confirm before joining. The group
+and its courseware then appear in the sidebar. Archiving hides the group from
+the sidebar, ends group-based access, and invalidates its invitation link.
+
 > DeckWise product override: the user-facing Plugins/Extensions destination and
 > marketplace are not part of the courseware product. The footer exposes only
 > Settings and notifications; no plugin-launcher shortcut or prewarmed launcher

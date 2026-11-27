@@ -13,6 +13,8 @@ const { createServer } = desktop("vite");
 const { chromium, expect } = createRequire(new URL("../packages/courseware-runtime/package.json", import.meta.url))("@playwright/test");
 const projects = ["a", "b"].map((letter) => ({ projectId: letter.repeat(8) + "-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
   ownerUserId: 1, role: "OWNER", createdAt: "2026-10-23T00:00:00Z" }));
+const groupId = "cccccccc-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const invitation = "https://platform.test/api/backend/courseware/team/groups/invite#" + "A".repeat(43);
 const report = { status: "RUNNING", checks: [], realReact: true, preloadStandIn: true, realPlatform: false, paidCalls: false };
 const errors = [];
 let browser, server;
@@ -48,7 +50,7 @@ try {
   browser = await chromium.launch({ headless: true, args: ["--no-sandbox"] });
   const page = await browser.newPage();
   page.on("pageerror", (error) => errors.push(error.stack));
-  await page.addInitScript(({ channels, projects }) => {
+  await page.addInitScript(({ channels, projects, groupId, invitation }) => {
     window.calls = []; window.pending = []; window.deferred = []; window.listeners = {};
     window.piDesktop = { on(channel, listener) {
       const listeners = window.listeners[channel] ??= new Set();
@@ -58,6 +60,7 @@ try {
       if (window.deferred.includes(channel)) return new Promise((resolve) => window.pending.push({ channel, payload, resolve }));
       if (channel === channels.coursewareTeamProjects) return { ok: true, data: window.projectReply ?? projects };
       if (channel === channels.coursewareTaskGet) return {ok:true,data:{task:{taskType:"plain", ...(window.synced ? {teamProjectId:projects[0].projectId} : {})}}};
+      if (channel === channels.coursewareTaskBindTeam) return {ok:true,data:{task:{teamProjectId:payload.teamProjectId}}};
       if (channel === channels.coursewareTeamProjectCreate) return {ok:true,data:projects[0].projectId};
       if (channel === channels.coursewareOnlinePrepareReview) return {ok:true,data:{reviewId:"00000000-aaaa-4aaa-8aaa-aaaaaaaaaaaa"}};
       if (channel === channels.coursewareOnlinePrepareConfirm) {
@@ -70,12 +73,12 @@ try {
       }
       if (channel === channels.coursewareOnlinePrepareCancel) return {ok:true,data:null};
       if (channel === channels.coursewareGroups) {
-        const groupId = "cccccccc-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
         const recipients = [{ userId: 1, name: "陈老师", role: "OWNER" }, { userId: 33, name: "王老师", role: "VIEWER" }];
         const outsideCollaborators = [{ userId: 44, name: "李老师", role: "EDITOR" }];
         switch (payload.action) {
-          case "list": return { ok: true, data: window.groupCreated ? [
-            { groupId, name: "数学备课组", role: "OWNER", memberCount: window.groupMemberAdded ? 2 : 1, archived: false },
+          case "list": return { ok: true, data: window.groupCreated && (!window.inviteRecipient || window.inviteJoined) ? [
+            { groupId, name: "数学备课组", role: window.inviteRecipient ? "MEMBER" : "OWNER",
+              memberCount: window.groupMemberAdded ? 2 : 1, archived: false },
           ] : [] };
           case "create":
             window.groupCreated = true;
@@ -88,6 +91,14 @@ try {
           case "setMember":
             window.groupMemberAdded = true;
             return { ok: true, data: null };
+          case "createInvitation": return { ok: true, data: { link: invitation } };
+          case "previewInvitation": return payload.link === invitation
+            ? { ok: true, data: { groupId, name: "数学备课组" } }
+            : { ok: false, error: { code: "INVALID", message: "GROUP_INVITATION_INVALID" } };
+          case "acceptInvitation":
+            window.inviteJoined = true;
+            window.projectReply = [{ ...projects[0], groupId, role: "EDITOR" }];
+            return { ok: true, data: { groupId, name: "数学备课组" } };
           case "review": return { ok: true, data: { version: 3, recipients, outsideCollaborators: window.localAssignment ? [] : outsideCollaborators } };
           case "share":
             window.projectReply = (window.projectReply ?? projects).map((item) =>
@@ -99,7 +110,7 @@ try {
       if ([channels.coursewareTeamMemberGrant, channels.coursewareTeamMemberRevoke].includes(channel)) return { ok: true, data: { ok: true } };
       throw new Error(`Unexpected IPC: ${channel}`);
     } };
-  }, { channels: IPC.invoke, projects });
+  }, { channels: IPC.invoke, projects, groupId, invitation });
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/__team-panel`);
   const row = (index) => page.locator(".team-project-row").nth(index);
   const open = async (index) => { await row(index).getByRole("button", { name: "成员管理", exact: true }).click(); };
@@ -269,6 +280,29 @@ try {
     assert.equal(shares[0].payload.keepOutsideAccess, false);
     assert.equal(shares[0].payload.outsideCollaborators[0].role, "EDITOR");
   });
+  await step("A teacher can create a link and a recipient can preview it before confirming membership", async () => {
+    const group = page.getByRole("region", { name: "备课组", exact: true });
+    await group.getByText("链接邀请", { exact: true }).click();
+    await group.getByRole("button", { name: "生成新链接" }).click();
+    await expect(group.getByLabel("邀请链接")).toHaveValue(invitation);
+    await page.evaluate(() => {
+      window.inviteRecipient = true; window.projectReply = []; window.calls = []; window.renderTeam();
+    });
+    await page.getByRole("button", { name: "备课组", exact: true }).click();
+    await group.getByRole("button", { name: "接受邀请" }).click();
+    await group.getByLabel("邀请链接").fill(invitation + "/invalid");
+    await group.getByRole("button", { name: "查看邀请" }).click();
+    await expect(group.getByRole("alert")).toContainText("邀请链接无效");
+    await group.getByLabel("邀请链接").fill(invitation);
+    await group.getByRole("button", { name: "查看邀请" }).click();
+    await expect(group.getByText("你收到了一条加入「数学备课组」的邀请。")).toBeVisible();
+    assert.equal(await page.evaluate(() => window.inviteJoined), undefined);
+    await group.getByRole("button", { name: "确认加入" }).click();
+    await expect(group.getByRole("option", { name: "数学备课组" })).toHaveJSProperty("selected", true);
+    await expect(page.locator(".team-project-row")).toHaveCount(1);
+    await expect(group.getByRole("button", { name: "生成新链接" })).toHaveCount(0);
+    await page.evaluate(() => { delete window.inviteRecipient; });
+  });
   await step("Existing local lesson stays private on upload failure and can resume its first sync", async () => {
     await page.evaluate(() => {
       window.calls = []; window.localAssignment = true; delete window.projectReply;
@@ -290,6 +324,7 @@ try {
     assert(calls.some(call => call.channel === IPC.invoke.coursewareOnlinePrepareReview && call.payload.requireTaskSource === true));
     assert.equal(calls.filter(call => call.channel === IPC.invoke.coursewareTeamProjectCreate).length,1);
     assert.equal(calls.filter(call => call.channel === IPC.invoke.coursewareOnlinePrepareConfirm).length,2);
+    assert.equal(calls.filter(call => call.channel === IPC.invoke.coursewareTaskBindTeam).length,1);
     assert.equal(calls.filter(call => call.payload?.action === "share").length,1);
     assert(calls.findIndex(call => call.payload?.action === "share") > calls.findLastIndex(call => call.channel === IPC.invoke.coursewareOnlinePrepareConfirm));
   });

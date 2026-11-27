@@ -91,20 +91,24 @@ export function validateSavedSourceIdentity(raw: unknown): SavedSourceIdentity {
 export async function exportSavedSourceIdentity(
   sourceSha256: string,
   ir: SlideIR,
-  readAsset: (reference: string) => Promise<Uint8Array>,
+  readAsset: (reference: string) => Promise<Uint8Array | AsyncIterable<Uint8Array>>,
 ): Promise<SavedSourceIdentity> {
   const diagnostics: ImportWarning[] = [...(ir.warnings ?? [])];
-  const assets = new Map<string, string>();
+  const assets = new Map<string, Promise<string>>();
   async function normalize(value: unknown): Promise<unknown> {
     if (typeof value === 'string' && value.startsWith('import-asset:')) {
       let digest = assets.get(value);
       if (!digest) {
-        digest = createHash('sha256')
-          .update(await readAsset(value))
-          .digest('hex');
+        digest = (async () => {
+          const asset = await readAsset(value);
+          const hash = createHash('sha256');
+          if (asset instanceof Uint8Array) hash.update(asset);
+          else for await (const chunk of asset) hash.update(chunk);
+          return hash.digest('hex');
+        })();
         assets.set(value, digest);
       }
-      return { assetSha256: digest };
+      return { assetSha256: await digest };
     }
     if (Array.isArray(value)) return Promise.all(value.map(normalize));
     if (value && typeof value === 'object') {

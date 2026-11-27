@@ -2,11 +2,13 @@ import { createHash } from "node:crypto";
 import { constants, promises as fs } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { COURSEWARE_MAX_SOURCE_PPTX_BYTES, COURSEWARE_MAX_TEAM_PPTX_BYTES } from "@pi-desktop/shared";
 import { validateOfficeBytes } from "./office-file";
+import type { OfficeArchiveData } from "./courseware-online-editing";
 
 type Host = { call<T>(method: string, params: unknown): Promise<T> };
 type Side = "original" | "target";
-type Source = { source: { revision: string; sha256: string }; bytes: Buffer };
+type Source = { source: { revision: string; sha256: string } } & OfficeArchiveData;
 type Preview = { workspace: string; snapshot: { sourcePath: string; sha256: string }; page: number;
   signal: AbortSignal; assertCurrent(): Promise<void> };
 type Input = {
@@ -27,12 +29,16 @@ export async function stageOnlineSourceFiles(input: Input) {
   if (!isAbsolute(input.workspace) || !/^[\w.-]{1,128}$/u.test(input.sessionId)) throw invalid();
   const captured = Object.fromEntries((["original", "target"] as const).map(side => {
     const source = input[side];
-    if (!source || !uuid.test(source.source.revision) || !/^[a-f0-9]{64}$/u.test(source.source.sha256) ||
-        !Buffer.isBuffer(source.bytes) || source.bytes.length < 1 || source.bytes.length > 20 * 1024 * 1024) throw invalid();
+    if (!source || !uuid.test(source.source.revision) || !/^[a-f0-9]{64}$/u.test(source.source.sha256)) throw invalid();
+    if (!("bytes" in source)) {
+      if (typeof source.writeTo !== "function") throw invalid();
+      return [side, { writeTo: source.writeTo, sha256: source.source.sha256 }];
+    }
+    if (!Buffer.isBuffer(source.bytes) || source.bytes.length < 1 || source.bytes.length > COURSEWARE_MAX_SOURCE_PPTX_BYTES) throw invalid();
     const bytes = Buffer.from(validateOfficeBytes(source.bytes, "pptx"));
     if (createHash("sha256").update(bytes).digest("hex") !== source.source.sha256) throw invalid();
     return [side, { bytes, sha256: source.source.sha256 }];
-  })) as Record<Side, { bytes: Buffer; sha256: string }>;
+  })) as Record<Side, OfficeArchiveData & { sha256: string }>;
   const host = input.getHost();
   if (!host) throw changed();
   const abort = new AbortController();
@@ -79,13 +85,21 @@ export async function stageOnlineSourceFiles(input: Input) {
     await bounded(() => host.call("courseware.parseRelease", { jobId }));
     jobId = undefined; terminal = false;
   };
-  const readPinned = async (path: string): Promise<Buffer> => {
+  const readPinnedHash = async (path: string): Promise<string> => {
     const file = await fs.open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
     try {
       await check();
       const info = await step(file.stat());
-      if (!info.isFile() || info.size > 20 * 1024 * 1024) throw invalid();
-      return await step(file.readFile());
+      if (!info.isFile() || !info.size || info.size > COURSEWARE_MAX_TEAM_PPTX_BYTES) throw invalid();
+      const hash = createHash("sha256");
+      let size = 0;
+      for await (const chunk of file.createReadStream({ autoClose: false, signal })) {
+        size += chunk.length;
+        if (size > info.size) throw invalid();
+        hash.update(chunk);
+      }
+      if (size !== info.size) throw invalid();
+      return hash.digest("hex");
     } finally { await file.close(); }
   };
   const remove = async () => {
@@ -122,7 +136,8 @@ export async function stageOnlineSourceFiles(input: Input) {
     const paths = { original: join(directory, "original.pptx"), target: join(directory, "target.pptx") };
     for (const side of ["original", "target"] as const) {
       await step(verifyDirectory());
-      await step(fs.writeFile(paths[side], captured[side].bytes, { flag: "wx", mode: 0o600 }));
+      const data = captured[side];
+      await step("bytes" in data ? fs.writeFile(paths[side], data.bytes, { flag: "wx", mode: 0o600 }) : data.writeTo(paths[side], signal));
     }
     const run = <T>(operation: () => Promise<T>): Promise<T> => {
       if (busy || closing) return Promise.reject(new Error("COURSEWARE_ONLINE_SOURCE_BUSY"));
@@ -142,8 +157,7 @@ export async function stageOnlineSourceFiles(input: Input) {
           validateSide(side);
           await check();
           await step(verifyDirectory());
-          const bytes = await step(readPinned(paths[side]));
-          if (createHash("sha256").update(bytes).digest("hex") !== captured[side].sha256) throw changed();
+          if (await step(readPinnedHash(paths[side])) !== captured[side].sha256) throw changed();
           try {
             startUnknown = true;
             const started = await host.call<{ jobId: string }>("courseware.parseStart", { sessionId: input.sessionId, path: paths[side] });

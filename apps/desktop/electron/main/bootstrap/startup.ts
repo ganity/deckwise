@@ -1,3 +1,4 @@
+import { registerCoursewarePlayerScheme } from "../courseware-player-preview";
 import { app, BrowserWindow, Menu } from "electron";
 import {
   APP_NAME,
@@ -102,6 +103,7 @@ export function registerApplicationStartup(deps: StartupDependencies): void {
   // runs from the composition root, before the `whenReady` promise can settle.
   registerPluginAssetScheme();
   registerEditorHostScheme();
+  registerCoursewarePlayerScheme();
   void app.whenReady().then(async () => {
     const {
       hasSingleInstanceLock,

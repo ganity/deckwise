@@ -1055,6 +1055,10 @@ brief. Review the saved story in the workspace, request changes in Chat, and
 choose **Confirm story and continue** when ready. **Use direct generation
 instead** returns to the original route before authoring starts.
 
+新建时，两种创作方式各自占一张可点击的卡片。预览默认打开「故事内容」，
+按顺序展示情节，情境与角色可展开。「教学设计」沿用相同的环节标题与顺序，
+展示目标、活动与提问，每个问题的参考答案可以单独展开。
+
 The same Chat agent designs a complete structured teaching story from topic,
 audience, saved settings and supplied materials. It proposes objectives,
 characters, setting, ordered events, learning activities, assessment intentions

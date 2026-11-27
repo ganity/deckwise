@@ -29,7 +29,7 @@ export function TeamProjectsTab({ sessionId }: { sessionId?: string }) {
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   const [error, setError] = useState("");
   const [playing, setPlaying] = useState("");
-  const [playError, setPlayError] = useState("");
+  const [playError, setPlayError] = useState<{ projectId: string; message: string }>();
   const [creating, setCreating] = useState(false);
   const [projectTitle, setProjectTitle] = useState("");
   const [creatingProjectForm, setCreatingProjectForm] = useState(false);
@@ -330,33 +330,39 @@ export function TeamProjectsTab({ sessionId }: { sessionId?: string }) {
     {onlineAvailability !== "available" && <p role="status">{t(onlineAvailability === "checking" ? "panel.onlineEditing.checking" : "panel.onlineEditing.unavailable")}</p>}
     <div className="team-projects-list">
       {visibleProjects.map((project) => <article className="team-project-row" key={project.projectId}>
-        <div className="team-project-main">
-          <strong>{project.title?.trim() || project.projectId}</strong>
-          <span>创建者用户 {project.ownerUserId}</span>
-          {project.groupId && <span>所属团队 · {groups.find(item => item.groupId === project.groupId)?.name ?? "已归属"}</span>}
-          {groupId && project.sharedPublished !== undefined && <span>{
-            t(project.formalPublished ? "panel.teamGroups.formalPublished" :
-              project.sharedPublished ? "panel.teamGroups.sharedPublished" : "panel.teamGroups.unpublished")
-          }</span>}
-        </div>
-        <span className="team-project-role">{roleLabel[project.role]}</span>
+        <header className="team-project-heading">
+          <div className="team-project-main">
+            <strong>{project.title?.trim() || project.projectId}</strong>
+            <span>创建者用户 {project.ownerUserId}</span>
+            {project.groupId && <span>所属团队 · {groups.find(item => item.groupId === project.groupId)?.name ?? "已归属"}</span>}
+            {groupId && project.sharedPublished !== undefined && <span>{
+              t(project.formalPublished ? "panel.teamGroups.formalPublished" :
+                project.sharedPublished ? "panel.teamGroups.sharedPublished" : "panel.teamGroups.unpublished")
+            }</span>}
+          </div>
+          <span className="team-project-role">{roleLabel[project.role]}</span>
+        </header>
         {project.role === "OWNER" && !project.groupId && <CoursewareTeamAssignment projectId={project.projectId}
           title={project.title || project.projectId} onDone={refresh} />}
-        {project.role !== "VIEWER" && <button type="button" className="btn btn-secondary" disabled={onlineAvailability !== "available" || preparationPhase === "confirming"}
-          onClick={() => {
-            if (onlineAvailability !== "available" || editingProject.current || preparationBusy.current || projectRequest.current !== renderedProjectRequest) return;
-            clearPreparation();
-            editingProject.current = project.projectId;
-            setEditingProjectId(project.projectId);
-          }}>{t("panel.onlineEditing.join")}</button>}
-        {project.role === "OWNER" && <button type="button" className="btn btn-secondary"
-          disabled={!sessionId || onlineAvailability !== "available" || preparationPhase !== "idle"}
-          onClick={() => void reviewPreparation(project, renderedProjectRequest)}>{t("panel.onlineEditing.prepare")}</button>}
-        {project.role === "OWNER" && <button type="button" className="btn btn-secondary"
-          disabled={!sessionId || onlineAvailability !== "available" || preparationPhase !== "idle"}
-          onClick={() => void reviewPreparation(project, renderedProjectRequest, true)}>{t("panel.onlineEditing.prepareWithTeaching")}</button>}
+        {project.role !== "VIEWER" && <div className="team-project-actions">
+          <button type="button" className="btn btn-primary" disabled={onlineAvailability !== "available" || preparationPhase === "confirming"}
+            onClick={() => {
+              if (onlineAvailability !== "available" || editingProject.current || preparationBusy.current || projectRequest.current !== renderedProjectRequest) return;
+              clearPreparation();
+              editingProject.current = project.projectId;
+              setEditingProjectId(project.projectId);
+            }}>{t("panel.onlineEditing.join")}</button>
+          {project.role === "OWNER" && <div className="team-project-prepare-actions">
+            <button type="button" className="btn btn-secondary"
+              disabled={!sessionId || onlineAvailability !== "available" || preparationPhase !== "idle"}
+              onClick={() => void reviewPreparation(project, renderedProjectRequest)}>{t("panel.onlineEditing.prepare")}</button>
+            <button type="button" className="btn btn-secondary"
+              disabled={!sessionId || onlineAvailability !== "available" || preparationPhase !== "idle"}
+              onClick={() => void reviewPreparation(project, renderedProjectRequest, true)}>{t("panel.onlineEditing.prepareWithTeaching")}</button>
+          </div>}
+        </div>}
         {project.role === "OWNER" && !sessionId && <p>{t("panel.onlineEditing.prepareNeedsChat")}</p>}
-        {preparationProject === project.projectId && <div className="team-project-play team-project-preparation" aria-label={t("panel.onlineEditing.prepareReviewTitle")}>
+        {preparationProject === project.projectId && <div className="team-project-preparation" aria-label={t("panel.onlineEditing.prepareReviewTitle")}>
           {preparationPhase !== "idle" && <p role="status">{t(preparationPhase === "reviewing" ? "panel.onlineEditing.prepareReviewing" : "panel.onlineEditing.prepareConfirming")}</p>}
           {preparationError && <p role="alert">{t(`panel.onlineEditing.${preparationError}`)}</p>}
           {preparationReview && <>
@@ -380,23 +386,28 @@ export function TeamProjectsTab({ sessionId }: { sessionId?: string }) {
           <button type="button" className="btn btn-secondary" disabled={preparationPhase === "confirming"}
             onClick={() => { if (preparationRequest.current === renderedPreparationRequest && preparationPhase !== "confirming") clearPreparation(); }}>{t("panel.onlineEditing.prepareCancel")}</button>
         </div>}
-        <select aria-label="播放频道" value={playChannel} onChange={(event) => setPlayChannel(event.target.value as "shared" | "formal")}>
-          <option value="shared">团队共享</option>
-          <option value="formal">正式发布</option>
-        </select>
-        <button type="button" className="btn btn-secondary team-project-play" disabled={Boolean(playing)}
-          onClick={async () => {
-            setPlaying(project.projectId);
-            setPlayError("");
-            try { await api.coursewareTeamPlay(project.projectId, playChannel, "zh-CN"); }
-            catch (failure) {
-              const message = String(failure);
-              setPlayError(message.includes("PLATFORM_46105") ? "该课件尚未发布到共享频道。" : message);
-            }
-            finally { setPlaying(""); }
-          }}>
-          <IconPlay size={14} /> {playing === project.projectId ? "正在打开" : "预览播放"}
-        </button>
+        <div className="team-project-playback">
+          <select aria-label="播放频道" value={playChannel} onChange={(event) => setPlayChannel(event.target.value as "shared" | "formal")}>
+            <option value="shared">团队共享</option>
+            <option value="formal">正式发布</option>
+          </select>
+          <button type="button" className="btn btn-secondary" disabled={Boolean(playing)}
+            onClick={async () => {
+              setPlaying(project.projectId);
+              setPlayError(undefined);
+              try { await api.coursewareTeamPlay(project.projectId, playChannel, "zh-CN"); }
+              catch (failure) {
+                const message = String(failure);
+                setPlayError({ projectId: project.projectId, message: message.includes("PLATFORM_46105")
+                  ? playChannel === "shared" ? "该课件尚未发布到团队共享频道。" : "该课件尚未正式发布。"
+                  : `播放失败：${message}` });
+              }
+              finally { setPlaying(""); }
+            }}>
+            <IconPlay size={14} /> {playing === project.projectId ? "正在打开" : "预览播放"}
+          </button>
+        </div>
+        {playError?.projectId === project.projectId && <p className="team-project-play-message" role="alert">{playError.message}</p>}
         {project.role === "OWNER" && !project.groupId && <div className="team-project-members" aria-label={t("panel.teamMembers.manage")}>
           <button type="button" className="btn btn-secondary" aria-expanded={memberProject === project.projectId}
             onClick={() => void toggleMembers(project.projectId)}>
@@ -456,6 +467,5 @@ export function TeamProjectsTab({ sessionId }: { sessionId?: string }) {
       </article>)}
     </div>
     {error && <p role="alert">{error}</p>}
-    {playError && <p role="alert">播放失败：{playError}</p>}
   </section>;
 }

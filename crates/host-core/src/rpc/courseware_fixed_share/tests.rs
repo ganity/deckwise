@@ -3,6 +3,48 @@ use crate::courseware::{identity::SavedSourceIdentity, SavedProjectSeed};
 use crate::db::courseware_projects::{snapshots::Asset, TeachingWrite};
 
 #[tokio::test]
+async fn interrupted_upload_resumes_after_restart_but_submitted_publish_must_be_queried() {
+    let dir = tempfile::tempdir().unwrap();
+    let (state, session, selection) = setup(dir.path());
+    let prepare = json!({
+        "sessionId": session, "principalKey": "a".repeat(64), "selection": selection,
+        "receiptAware": true, "resumableUpload": true,
+    });
+    let pending = call(state.clone(), "courseware.fixedShare.prepare", prepare.clone())
+        .await
+        .unwrap();
+    assert_eq!(pending["intent"]["state"], "uploading");
+    drop(state);
+    let mut app = AppState::open(dir.path()).unwrap();
+    app.handshook = true;
+    let state = Arc::new(Mutex::new(app));
+    assert_eq!(
+        call(state.clone(), "courseware.fixedShare.prepare", prepare.clone())
+            .await
+            .unwrap(),
+        pending
+    );
+    let request = json!({
+        "sessionId": session, "principalKey": "a".repeat(64),
+        "intentId": pending["intent"]["intentId"],
+    });
+    assert!(call(state.clone(), "courseware.fixedShare.complete", request.clone())
+        .await
+        .is_err());
+    let submitted = call(state.clone(), "courseware.fixedShare.markSubmitted", request.clone())
+        .await
+        .unwrap();
+    assert_eq!(submitted["intent"]["state"], "unknown");
+    assert!(call(state.clone(), "courseware.fixedShare.prepare", prepare)
+        .await
+        .is_err());
+    let bound = call(state, "courseware.fixedShare.complete", request)
+        .await
+        .unwrap();
+    assert_eq!(bound["intent"]["state"], "bound");
+}
+
+#[tokio::test]
 async fn chat_audit_adds_no_manual_approval_to_authorized_fixed_share() {
     use crate::db::courseware_projects::chat_changes::{OperationRequest, Plan, PlanItem};
     let dir = tempfile::tempdir().unwrap();

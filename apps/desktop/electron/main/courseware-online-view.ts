@@ -31,6 +31,8 @@ function barrierReceipt(value: unknown, barrierId: string): value is CoursewareO
 }
 const joinErrorCode = (error: unknown): string => error instanceof Error && [
   "COURSEWARE_ONLINE_SESSION_INACTIVE", "COURSEWARE_ONLINE_PLATFORM_46200", "COURSEWARE_ONLINE_PLATFORM_46901", "COURSEWARE_ONLINE_READ_ONLY",
+  "COURSEWARE_ONLINE_PLATFORM_46402", "COURSEWARE_ONLINE_PLATFORM_46501", "COURSEWARE_ONLINE_PLATFORM_46504", "COURSEWARE_ONLINE_PLATFORM_46505",
+  "COURSEWARE_ONLINE_PLATFORM_46506", "COURSEWARE_ONLINE_PLATFORM_46100", "COURSEWARE_ONLINE_PLATFORM_46800",
 ].includes(error.message) ? error.message : "COURSEWARE_ONLINE_EDITOR_UNAVAILABLE";
 type Bounds = { x: number; y: number; width: number; height: number };
 type Options = {

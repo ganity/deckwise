@@ -1861,6 +1861,7 @@ async fn handle_request(
         }
         "courseware.fixedShare.prepare"
         | "courseware.fixedShare.get"
+        | "courseware.fixedShare.markSubmitted"
         | "courseware.fixedShare.complete" => {
             courseware_fixed_share::handle(state, method, params).await
         }

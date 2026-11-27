@@ -1,4 +1,4 @@
-import type { EnglishCatalog } from "../en/index.js";
+import { en, type EnglishCatalog } from "../en/index.js";
 
 export const zhTW = {
   importCourseware: {
@@ -1692,6 +1692,7 @@ sklm: {
       keepDraft: "Keep draft",
       discardDraft: "Discard draft and continue",
     },
+    teamDirectory: en.panel.teamDirectory,
     teamGroups: {
       emptyGroup: "本組尚無共享課件。",
       formalPublished: "已正式發布",
@@ -1731,7 +1732,7 @@ sklm: {
       pickPolicy: "選擇如何處理",
       keep: "保留既有權限",
       revoke: "撤銷既有權限",
-      confirmarchive: "封存「{{name}}」？課件與歷史會保留，透過備課組取得的預覽權限將結束。",
+      confirmarchive: "封存「{{name}}」？團隊課件清單將隱藏此組，成員透過此組取得的課件權限將結束，邀請連結也將失效。課件與歷史會保留。目前無法在桌面版還原封存。",
       confirmleave: "退出「{{name}}」？你將失去組內課件的存取權限。",
       confirmremoveMember: "移出 {{name}} 並撤銷他在本組課件中的權限？",
       confirmtransfer: "將備課組移交給 {{name}}？你將成為一般組員。",
@@ -1753,6 +1754,7 @@ sklm: {
       revoke: "撤銷權限",
     },
     onlineEditing: {
+      ...en.panel.onlineEditing,
       prepareWithTeaching: "Prepare with narration",
       prepareTeachingSummary: "Upload PPTX and initialize narration for {{pageCount}} pages ({{narrationCount}} speech segments).",
       prepareTeachingAudioSummary: "After confirmation, share {{count}} verified narration/music files with this team. Members can access them. Existing audio is reused without regeneration.",

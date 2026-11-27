@@ -41,6 +41,7 @@ export async function loadTeamFixedBuild(
   expected: Readonly<CoursewareBuildRef>,
   download: (path: string, signal?: AbortSignal) => Promise<Uint8Array>,
   signal?: AbortSignal,
+  downloadLarge?: (path: string) => Promise<{ verifiedUrl?: string }>,
 ): Promise<LoadedFixedBuild> {
   signal?.throwIfAborted();
   const parsed = selectionSchema.safeParse(rawSelection);
@@ -51,14 +52,16 @@ export async function loadTeamFixedBuild(
   const buildId = expected.buildId;
   const files = new Map(selection.files.map(item => [item.file.path, item.file]));
   check(files.size === selection.files.length && ["manifest.json", "package.json", "report.json", "source.pptx"].every(p => files.has(p)), "TEAM_FILE_SET_INVALID");
-  let assetsTotal = 0;
+  let assetsTotal = 0, largeTotal = 0;
   for (const file of files.values()) {
-    const limit = file.path === "manifest.json" ? MIB : file.path === "package.json" ? 64 * MIB : file.path === "report.json" ? 2 * MIB : file.path === "source.pptx" ? 20 * MIB : 256 * MIB;
+    const limit = file.path === "manifest.json" ? MIB : file.path === "package.json" ? 64 * MIB : file.path === "report.json" ? 2 * MIB : file.path === "source.pptx" ? (downloadLarge ? 1024 : 100) * MIB : downloadLarge && file.mimeType.startsWith("video/") ? 1024 * MIB : 256 * MIB;
     check(file.byteLength <= limit && (assetPath.test(file.path) || file.byteLength > 0), "TEAM_FILE_BUDGET_EXCEEDED");
-    if (assetPath.test(file.path)) assetsTotal += file.byteLength;
+    if (downloadLarge && (file.path === "source.pptx" && file.byteLength > 100 * MIB ||
+        assetPath.test(file.path) && file.mimeType.startsWith("video/") && file.byteLength > 128 * MIB)) largeTotal += file.byteLength;
+    else if (assetPath.test(file.path)) assetsTotal += file.byteLength;
     else check(file.mimeType === (file.path === "source.pptx" ? "application/vnd.openxmlformats-officedocument.presentationml.presentation" : "application/json"), "TEAM_FILE_METADATA_MISMATCH");
   }
-  check(assetsTotal <= 256 * MIB, "TEAM_FILE_BUDGET_EXCEEDED");
+  check(assetsTotal <= 256 * MIB && largeTotal <= 3 * 1024 * MIB, "TEAM_FILE_BUDGET_EXCEEDED");
   check(files.get("manifest.json")!.sha256 === selection.manifestSha256 && files.get("package.json")!.sha256 === buildId, "TEAM_FILE_METADATA_MISMATCH");
   const read = async (path: string) => {
     signal?.throwIfAborted();
@@ -91,9 +94,20 @@ export async function loadTeamFixedBuild(
   }
   check(paths.size === files.size, "TEAM_FILE_SET_INVALID");
   check(sameJson(report, JSON.parse(new TextDecoder().decode(await read("report.json")))), "TEAM_REPORT_MISMATCH");
-  await read("source.pptx");
-  const resources = new Map<string, Uint8Array>();
-  for (const path of paths) if (assetPath.test(path)) resources.set(path, await read(path));
+  if (downloadLarge && files.get("source.pptx")!.byteLength > 100 * MIB) await downloadLarge("source.pptx");
+  else await read("source.pptx");
+  const resources = new Map<string, Uint8Array | { verifiedUrl: string }>();
+  for (const path of paths) {
+    if (!assetPath.test(path)) continue;
+    const file = files.get(path)!;
+    if (downloadLarge && file.mimeType.startsWith("video/") && file.byteLength > 128 * MIB) {
+      const { verifiedUrl } = await downloadLarge(path);
+      check(verifiedUrl && /^deckwise-player:\/\/media\/[a-f0-9-]{36}\/[a-f0-9]{64}\.[a-z0-9]+$/.test(verifiedUrl),
+        "TEAM_ASSET_MISMATCH");
+      resources.set(path, { verifiedUrl });
+    } else resources.set(path, await read(path));
+    signal?.throwIfAborted();
+  }
   if (payload && typeof payload === 'object' && 'schemaVersion' in payload && payload.schemaVersion === 'deckwise-maic/1' && 'classroom' in payload) {
     const urls: string[] = [];
     try {
@@ -102,6 +116,7 @@ export async function loadTeamFixedBuild(
         check(ref && (asset.mimeType === 'image/*' ? ref.mimeType.startsWith('image/') : ref.mimeType === asset.mimeType), 'TEAM_ASSET_MISMATCH');
         const bytes = resources.get(ref.path);
         check(bytes, 'TEAM_ASSET_MISMATCH');
+        if (!(bytes instanceof Uint8Array)) return bytes.verifiedUrl;
         const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: ref.mimeType }));
         urls.push(url); return url;
       }, signal);

@@ -3,7 +3,7 @@ use super::*;
 
 const NAMESPACE: &str = "coursewareOnlinePrepare.v1";
 const TASK_NAMESPACE: &str = "coursewareTask.v1";
-const MAX_SOURCE_BYTES: u64 = 20 * 1024 * 1024;
+const MAX_SOURCE_BYTES: u64 = crate::courseware::MAX_PARSE_INPUT_BYTES;
 const MAX_SAFE_EPOCH: u64 = 9_007_199_254_740_990;
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq)]

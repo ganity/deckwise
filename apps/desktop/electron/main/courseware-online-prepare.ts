@@ -2,11 +2,13 @@ import { randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
 import { basename, resolve } from "node:path";
 import { isDeepStrictEqual as same } from "node:util";
-import { isCoursewareProject, type CoursewareOnlineLaunch, type CoursewareOnlinePreparationResult, type CoursewareOnlinePreparationReview } from "@pi-desktop/shared";
+import { COURSEWARE_MAX_TEAM_PPTX_BYTES, isCoursewareProject, type CoursewareOnlineLaunch, type CoursewareOnlinePreparationResult, type CoursewareOnlinePreparationReview } from "@pi-desktop/shared";
 import type { DesktopAuthSession } from "./auth-session";
 import type { PptEditorController } from "./ppt-editor";
 import { COURSEWARE_ONLINE_MAX_SOURCE_BYTES, type CoursewareOnlineEditingClient, type CoursewareOnlineSourceVersion } from "./courseware-online-editing";
+import { readNativeTeachingPackage } from "./courseware-native-package";
 import { readLiveSource, sourceHash } from "./courseware-source-files";
+import { resolveRealOpenablePath } from "./fs-panel";
 import { onlineTeachingSeed, projectOnlineMapping, projectOnlineTeaching, type CoursewareOnlineTeachingPins, type CoursewareOnlineTeachingSeed } from "./courseware-online-seed";
 import { preflightCoursewareOnlineAudio, adoptCoursewareOnlineAudio } from "./courseware-online-audio";
 
@@ -72,12 +74,21 @@ export class CoursewareOnlinePreparation {
     try {
       await this.assertTask(captured);
       await this.assertOwner(captured);
-      const bytes = await this.readSource(captured);
+      const local = await this.readSource(captured);
       await this.step(captured, this.options.editor.verifyTeachingSource(workspace));
-      if (includeTeaching) captured.seed = await this.readSeed(captured);
+      if (includeTeaching) {
+        if (requireTaskSource) {
+          const native = await this.step(captured, readNativeTeachingPackage("bytes" in local ? local.bytes : local.filePath).catch(() => undefined));
+          if (native?.documentId !== captured.snapshot.documentId ||
+              !native.pages.some(page => page.actions.some(action => action.type === "speech"))) {
+            throw new Error("COURSEWARE_ONLINE_TEACHING_NOT_READY");
+          }
+        }
+        captured.seed = await this.readSeed(captured);
+      }
       const { receipt } = await this.step(captured, host.call<{ receipt: Receipt | null }>("courseware.onlinePrepare.get", this.identity(captured)));
       if (receipt && receipt.phase !== "bound") {
-        if (receipt.projectId !== projectId || receipt.sourceSha256 !== captured.snapshot.sha256 || receipt.byteLength !== bytes.length) throw conflict();
+        if (receipt.projectId !== projectId || receipt.sourceSha256 !== captured.snapshot.sha256 || receipt.byteLength !== local.byteLength) throw conflict();
         captured.receipt = receipt;
       }
       if (captured.receipt && !same(captured.receipt.teaching, captured.seed?.pins)) throw conflict();
@@ -91,7 +102,7 @@ export class CoursewareOnlinePreparation {
       if (captured.receipt) this.assertRemote(captured.receipt, source, session);
       else if (session.active) throw new Error("COURSEWARE_ONLINE_SESSION_ACTIVE");
       captured.expectedSourceRevision = captured.receipt?.expectedSourceRevision ?? source?.source.revision ?? null;
-      captured.public = { ...captured.public, fileName: basename(captured.snapshot.sourcePath), byteLength: bytes.length,
+      captured.public = { ...captured.public, fileName: basename(captured.snapshot.sourcePath), byteLength: local.byteLength,
         sha256: captured.snapshot.sha256, expectedEpoch: captured.receipt?.expectedEpoch ?? session.epoch,
         replacesSource: captured.receipt ? captured.receipt.expectedSourceRevision !== null : source !== null,
         ...(captured.seed ? { teaching: { pageCount: captured.seed.project.pages.length,
@@ -112,7 +123,8 @@ export class CoursewareOnlinePreparation {
       await this.assertContext(captured);
       await this.assertTask(captured);
       await this.assertOwner(captured);
-      const bytes = await this.readSource(captured);
+      const local = await this.readSource(captured);
+      if (local.byteLength !== captured.public.byteLength) throw conflict();
       await this.step(captured, this.options.editor.verifyTeachingSource(captured.workspace));
       const { receipt: saved } = await this.step(captured, captured.host.call<{ receipt: Receipt | null }>("courseware.onlinePrepare.get", this.identity(captured)));
       if (captured.receipt ? !same(saved, captured.receipt) : saved && saved.phase !== "bound") throw conflict();
@@ -126,7 +138,7 @@ export class CoursewareOnlinePreparation {
         receipt = await this.step(captured, captured.host.call<Receipt>("courseware.onlinePrepare.begin", {
           ...this.identity(captured), selection: { projectId: captured.public.projectId, requestId: randomUUID(),
             expectedEpoch: session.epoch, expectedSourceRevision: captured.expectedSourceRevision,
-            sourceSha256: captured.snapshot.sha256, byteLength: bytes.length,
+            sourceSha256: captured.snapshot.sha256, byteLength: local.byteLength,
             ...(captured.seed ? { teaching: captured.seed.pins } : {}) },
         }));
         captured.receipt = receipt;
@@ -135,10 +147,13 @@ export class CoursewareOnlinePreparation {
         let uploaded = source;
         if (!this.isUploaded(receipt, uploaded)) {
           await this.beforeWrite(captured);
-          uploaded = await this.step(captured, captured.client.uploadSource(receipt.projectId, {
+          const intent = {
             requestId: receipt.requestId, ...(receipt.expectedSourceRevision ? { expectedSourceRevision: receipt.expectedSourceRevision } : {}),
-            sourceSha256: receipt.sourceSha256, bytes, filename: captured.public.fileName,
-          }));
+            sourceSha256: receipt.sourceSha256,
+          };
+          uploaded = await this.step(captured, "bytes" in local
+            ? captured.client.uploadSource(receipt.projectId, { ...intent, bytes: local.bytes, filename: captured.public.fileName })
+            : captured.client.uploadSourceFile(receipt.projectId, { ...intent, ...local }));
         }
         if (!uploaded || !this.isUploaded(receipt, uploaded)) throw conflict();
         receipt = await this.advance(captured, receipt, "uploaded", { uploadedRevision: uploaded.source.revision });
@@ -290,15 +305,19 @@ export class CoursewareOnlinePreparation {
     if (!latest || !await this.matchesSeed(captured, source, initialized) || !same(latest, initialized))
       throw new Error("COURSEWARE_ONLINE_TEACHING_CONFLICT");
   }
-  private async readSource(captured: Review): Promise<Buffer> {
+  private async readSource(captured: Review): Promise<{ bytes: Buffer; byteLength: number } | { filePath: string; byteLength: number }> {
     const live = await this.step(captured, fs.lstat(captured.snapshot.sourcePath));
-    if (!live.isFile() || live.size > COURSEWARE_ONLINE_MAX_SOURCE_BYTES) throw new Error("COURSEWARE_ONLINE_SOURCE_TOO_LARGE");
+    if (!live.isFile() || live.size > COURSEWARE_MAX_TEAM_PPTX_BYTES) throw new Error("COURSEWARE_ONLINE_SOURCE_TOO_LARGE");
     const stat = await this.step(captured, fs.lstat(captured.snapshot.path));
-    if (!stat.isFile() || stat.size > COURSEWARE_ONLINE_MAX_SOURCE_BYTES) throw new Error("COURSEWARE_ONLINE_SOURCE_TOO_LARGE");
+    if (!stat.isFile() || stat.size > COURSEWARE_MAX_TEAM_PPTX_BYTES) throw new Error("COURSEWARE_ONLINE_SOURCE_TOO_LARGE");
+    if (stat.size > COURSEWARE_ONLINE_MAX_SOURCE_BYTES) {
+      if (await this.step(captured, resolveRealOpenablePath(captured.snapshot.path, captured.workspace)) !== captured.snapshot.path) throw conflict();
+      return { filePath: captured.snapshot.path, byteLength: stat.size };
+    }
     const bytes = await this.step(captured, readLiveSource(captured.workspace, captured.snapshot.path));
     if (bytes.length > COURSEWARE_ONLINE_MAX_SOURCE_BYTES) throw new Error("COURSEWARE_ONLINE_SOURCE_TOO_LARGE");
     if (sourceHash(bytes) !== captured.snapshot.sha256) throw conflict();
-    return bytes;
+    return { bytes, byteLength: bytes.length };
   }
   private isUploaded(receipt: Receipt, source: CoursewareOnlineSourceVersion | null): boolean {
     return !!source && source.projectId === receipt.projectId && source.requestId === receipt.requestId &&

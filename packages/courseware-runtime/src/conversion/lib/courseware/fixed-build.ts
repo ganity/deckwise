@@ -7,9 +7,11 @@ import { projectPlaybackAnimations } from './playback-animations';
 import { resolveSingleChildSpeechAnimations } from './native-animation-fallback';
 import type { NativeTimeline } from '../../../native-timeline';
 import { createHash, randomUUID } from 'node:crypto';
+import { createReadStream, createWriteStream } from 'node:fs';
+import { pipeline } from 'node:stream/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdtemp, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { link, mkdtemp, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { mapSlideIrToScenes } from '../import/mappers/import-ir-to-classroom';
 import type { SlideIR, ImportWarning } from '../import/types';
@@ -64,6 +66,31 @@ function safeRelative(value: string) {
   );
   return value;
 }
+
+async function hashFile(file: string, maxBytes: number, signal?: AbortSignal, copyTo?: string) {
+  checkCancelled(signal);
+  const stream = createReadStream(file, { signal });
+  const hash = createHash('sha256');
+  let size = 0;
+  async function* measured() {
+    for await (const chunk of stream) {
+      size += chunk.length;
+      requireBuild(size <= maxBytes, 'ASSET_MISSING_OR_OVERSIZED');
+      hash.update(chunk);
+      yield chunk;
+    }
+  }
+  try {
+    if (copyTo) await pipeline(measured(), createWriteStream(copyTo, { flags: 'wx' }), { signal });
+    else for await (const _ of measured()) { /* Hash without buffering the file. */ }
+  } catch (error) {
+    checkCancelled(signal);
+    throw error;
+  }
+  return { size, sha256: hash.digest('hex') };
+}
+
+const LARGE_FIXED_FILE_LIMIT = 1024 * 1024 * 1024;
 
 /** Verifies a pinned, dedicated worker before executing any code from it. */
 async function verifyWorker(workerDirectory: string, expected: string, signal?: AbortSignal) {
@@ -231,10 +258,9 @@ export async function buildFixedCourseware(
   await mkdir(staging);
   try {
     checkCancelled(options.signal);
-    await writeFile(
-      path.join(staging, 'source.pptx'),
-      await checkedFile(input.source, 50 * 1024 * 1024, options.signal),
-    );
+    requireBuild(path.isAbsolute(input.source.path), 'ABSOLUTE_FILE_REQUIRED');
+    const stagedSource = await hashFile(input.source.path, LARGE_FIXED_FILE_LIMIT, options.signal, path.join(staging, 'source.pptx'));
+    requireBuild(stagedSource.sha256 === input.source.sha256, 'HASH_MISMATCH');
     const assets: Array<{ id: string; path: string; sha256: string; mimeType: string }> = [];
     await mkdir(path.join(staging, 'assets'));
     let totalAssetBytes = 0;
@@ -284,9 +310,7 @@ export async function buildFixedCourseware(
     for (const file of await readdir(importedAssets).catch(() => [] as string[])) {
       checkCancelled(options.signal);
       if (file.endsWith('.json')) continue;
-      const bytes = await readFile(path.join(importedAssets, safeRelative(file)));
-      totalAssetBytes += bytes.length;
-      requireBuild(totalAssetBytes <= 256 * 1024 * 1024, 'ASSET_BUDGET_EXCEEDED');
+      const imported = path.join(importedAssets, safeRelative(file));
       const metadata = JSON.parse(
         await readFile(
           path.join(importedAssets, `${file.slice(0, file.lastIndexOf('.'))}.json`),
@@ -294,9 +318,12 @@ export async function buildFixedCourseware(
         ),
       );
       const id = `import-asset:local:${file.slice(0, file.lastIndexOf('.'))}`;
-      const digest = sha256(bytes);
+      const { size, sha256: digest } = await hashFile(imported,
+        metadata.mimeType?.startsWith('video/') ? LARGE_FIXED_FILE_LIMIT : 128 * 1024 * 1024, options.signal);
+      if (!metadata.mimeType?.startsWith('video/') || size <= 128 * 1024 * 1024) totalAssetBytes += size;
+      requireBuild(totalAssetBytes <= 256 * 1024 * 1024, 'ASSET_BUDGET_EXCEEDED');
       const destination = `assets/${digest}${path.extname(file)}`;
-      await writeFile(path.join(staging, destination), bytes);
+      await link(imported, path.join(staging, destination)).catch(error => { if (error.code !== 'EEXIST') throw error; });
       assets.push({ id, path: destination, sha256: digest, mimeType: metadata.mimeType });
     }
     unique(
@@ -403,8 +430,14 @@ export async function buildFixedCourseware(
     const packageJson = canonicalJson(payload);
     const packageHash = sha256(packageJson);
     // Validate the bytes and archived assets with the exact loader used by playback before publishing.
-    const verified = await loadFixedBuild(Buffer.from(packageJson), packageHash,
-      async asset => readFile(path.join(staging, safeRelative(asset.path))), options.signal);
+    const verified = await loadFixedBuild(Buffer.from(packageJson), packageHash, async asset => {
+      const file = path.join(staging, safeRelative(asset.path));
+      if (asset.mimeType.startsWith('video/') && (await stat(file)).size > 128 * 1024 * 1024) {
+        requireBuild((await hashFile(file, LARGE_FIXED_FILE_LIMIT, options.signal)).sha256 === asset.sha256, 'HASH_MISMATCH');
+        return { verifiedUrl: `deckwise-player://media/00000000-0000-0000-0000-000000000000/${path.basename(file)}` };
+      }
+      return readFile(file);
+    }, options.signal);
     verified.dispose();
     // Absolute paths and worker run timings do not contribute to content identity.
     const buildId = packageHash;
@@ -424,7 +457,7 @@ export async function buildFixedCourseware(
       files: await Promise.all(
         files.map(async (file) => ({
           path: file,
-          sha256: sha256(await readFile(path.join(staging, file))),
+          sha256: (await hashFile(path.join(staging, file), LARGE_FIXED_FILE_LIMIT, options.signal)).sha256,
         })),
       ),
     };
@@ -443,7 +476,7 @@ export async function buildFixedCourseware(
       );
       for (const file of manifest.files)
         requireBuild(
-          sha256(await readFile(path.join(directory, file.path))) === file.sha256,
+          (await hashFile(path.join(directory, file.path), LARGE_FIXED_FILE_LIMIT, options.signal)).sha256 === file.sha256,
           'EXISTING_BUILD_MISMATCH',
         );
     }

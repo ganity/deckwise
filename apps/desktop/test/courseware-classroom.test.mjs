@@ -9,6 +9,7 @@ import ts from "typescript";
 import JSZip from "jszip";
 import * as authoring from "../../../packages/courseware-runtime/dist/authoring.mjs";
 import * as runtime from "../../../packages/courseware-runtime/dist/node.mjs";
+import * as shared from "@pi-desktop/shared";
 
 const require = createRequire(import.meta.url);
 async function load(path, dependencies = {}) {
@@ -26,7 +27,7 @@ const { CoursewareClassroomCoordinator } = await load("../electron/main/coursewa
 const { buildMaicCourseware } = await load("../electron/main/courseware-classroom-build.ts", {
   "@pi-desktop/courseware-runtime/node": runtime, "./courseware-classroom-assets": assetReader, "./courseware-runtime": { coursewareAuthoringUrl: () => "test-authoring" }, "test-authoring": authoring, jszip: { default: JSZip },
 });
-const { openCoursewareBuildFiles, openCoursewareBuildUpload } = await load("../electron/main/courseware-build-files.ts");
+const { openCoursewareBuildFiles, openCoursewareBuildUpload } = await load("../electron/main/courseware-build-files.ts", { "@pi-desktop/shared": shared });
 const png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l9sAAAAASUVORK5CYII=";
 function classroom() {
   return { id: "classroom", stage: { id: "stage", name: "Test/class", createdAt: 1, updatedAt: 1 }, createdAt: new Date(1).toISOString(), scenes: [
