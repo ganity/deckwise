@@ -202,6 +202,33 @@ pub(super) async fn handle(
                 }
                 task["storyFirst"] = json!(true);
             }
+            if let Some(pages) = &p.script_pages {
+                if p.story_first
+                    || p.task_type == "import"
+                    || pages.is_empty()
+                    || pages.len() > 30
+                    || pages.iter().map(|page| page.segments.len()).sum::<usize>() > 1000
+                    || serde_json::to_vec(pages).map_err(invalid)?.len() > 2 * 1024 * 1024
+                    || pages.iter().enumerate().any(|(index, page)| {
+                        page.page_number != index + 1
+                            || page.segments.is_empty()
+                            || page.segments.len() > 1000
+                            || page.segments.iter().any(|text| {
+                                text.trim().is_empty()
+                                    || text.encode_utf16().count() > 4000
+                                    || text.contains('\0')
+                            })
+                    })
+                {
+                    return Err(rpc_err(
+                        1002,
+                        "Invalid paginated narration script",
+                        "COURSEWARE_INVALID",
+                    ));
+                }
+                task["scriptPages"] = json!(pages);
+                task["educationContext"]["bodyPageLimit"] = json!(pages.len());
+            }
             let session = crate::sessions::get_session(&state.db, &p.session_id)
                 .map_err(error)?
                 .ok_or_else(|| rpc_err(1007, "session not found", "SESSION_NOT_FOUND"))?;
@@ -295,6 +322,12 @@ pub(super) async fn handle(
                     "COURSEWARE_CONFLICT",
                 ));
             }
+            if task["scriptPages"]
+                .as_array()
+                .is_some_and(|pages| p.education_context.body_page_limit != Some(pages.len() as u8))
+            {
+                return Err(rpc_err(1002, "Body pages must match the supplied narration script; assessments are additional", "COURSEWARE_INVALID"));
+            }
             if current.body_page_limit.is_some() && p.education_context.body_page_limit.is_none() {
                 return Err(rpc_err(
                     1002,
@@ -343,6 +376,65 @@ pub(super) async fn handle(
         | "courseware.material.record"
         | "courseware.material.read"
         | "courseware.material.list" => materials::handle(state, method, params).await,
+        "courseware.task.findDocument" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase", deny_unknown_fields)]
+            struct FindDocument {
+                document_id: String,
+                principal: String,
+            }
+            let p: FindDocument = serde_json::from_value(params).map_err(invalid)?;
+            if p.document_id.is_empty()
+                || p.document_id.len() > 128
+                || !p
+                    .document_id
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b"_.-".contains(&c))
+                || p.principal.len() != 64
+                || !p.principal.bytes().all(|c| c.is_ascii_hexdigit())
+            {
+                return Err(rpc_err(
+                    1002,
+                    "Invalid desktop document lookup",
+                    "COURSEWARE_INVALID",
+                ));
+            }
+            let state = state.lock().await;
+            let mut matches = Vec::new();
+            for session in sessions::list_sessions(&state.db).map_err(error)? {
+                let Some(task) = state
+                    .db
+                    .kv_get(TASK_NAMESPACE, &session.id)
+                    .map_err(error)?
+                else {
+                    continue;
+                };
+                let Some(root) = session.project_path else {
+                    continue;
+                };
+                let document = task
+                    .get("nativeDocumentId")
+                    .or_else(|| task.get("canonicalProjectId"))
+                    .and_then(Value::as_str);
+                let exact = document == Some(p.document_id.as_str())
+                    || document == Some(format!("office-{}", p.document_id).as_str());
+                let journal = if document.is_none() {
+                    let key = serde_json::to_string(&(&root, &p.principal, &p.document_id))
+                        .map_err(invalid)?;
+                    state
+                        .db
+                        .kv_get("courseware_delivery", &key)
+                        .map_err(error)?
+                        .is_some_and(|v| v.get("syncedFingerprint").is_some())
+                } else {
+                    false
+                };
+                if exact || journal {
+                    matches.push(session.id);
+                }
+            }
+            Ok(json!({ "sessionIds": matches }))
+        }
         "courseware.task.get" => {
             let p: TaskGetParams = serde_json::from_value(params).map_err(invalid)?;
             let state = state.lock().await;

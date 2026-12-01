@@ -58,7 +58,7 @@ import { registerIpcHandlers } from "./ipc/register";
 import {
   type WindowLifecycleState,
 } from "./bootstrap/window";
-import { registerApplicationActivation } from "./bootstrap/app-activation";
+import { registerApplicationActivation, registerDesktopLinkProtocol } from "./bootstrap/app-activation";
 import type { RuntimeState } from "./runtime/context";
 import { createRendererEventSender } from "./runtime/renderer-events";
 import { createHostRuntime } from "./runtime/host";
@@ -142,6 +142,8 @@ if (!hasSingleInstanceLock) {
   // `second-instance`.
   app.quit();
 }
+
+if (hasSingleInstanceLock) registerDesktopLinkProtocol();
 
 const WINDOW_MIN_WIDTH = 1040;
 const WINDOW_MIN_HEIGHT = 700;

@@ -289,6 +289,20 @@ export class CoursewareOnlineEditingClient {
     this.baseUrl = url.href.replace(/\/+$/u, "");
   }
 
+  async bindDesktopDocument(projectId: string, documentId: string): Promise<void> {
+    if (!id(documentId)) throw invalidRequest();
+    await this.request(`${this.projectPath(projectId)}/desktop-document`, this.principal(), undefined, { documentId }, { method: "PUT", allowNull: true });
+  }
+
+  async desktopCourse(courseId: number): Promise<{ tenantId: number; courseId: number; documentId: string; teamProjectId: string | null; readOnly: boolean }> {
+    if (!Number.isSafeInteger(courseId) || courseId <= 0) throw invalidRequest();
+    const principal = this.principal();
+    const value = await this.request(`/courses/${courseId}/desktop-edit`, principal);
+    if (!record(value) || value.tenantId !== principal.tenantId || value.courseId !== courseId || !id(value.documentId) ||
+        value.teamProjectId !== null && (typeof value.teamProjectId !== "string" || !uuid.test(value.teamProjectId)) || typeof value.readOnly !== "boolean") throw invalid();
+    return value as { tenantId: number; courseId: number; documentId: string; teamProjectId: string | null; readOnly: boolean };
+  }
+
   async current(projectId: string, signal?: AbortSignal): Promise<CoursewareOnlineSession> {
     return session(await this.request(this.path(projectId), this.principal(), signal), projectId);
   }

@@ -20,6 +20,8 @@ Object.assign(IPC.invoke, { pptEditorPptxCandidateAdopt: "pptx-adopt" });
 test("inspection IPC authenticates sender and accepts only a host-selected saved revision", async () => {
   const handlers = new Map();
   const assetCalls = [];
+  let delivery, viewing = null, teamProjectId, account = true;
+  const deliveryCalls = [];
   const adoptionCalls = [];
   let snapshotReads = 0;
   class Editor {
@@ -35,7 +37,7 @@ test("inspection IPC authenticates sender and accepts only a host-selected saved
     if (id === "../courseware-document-runtime") return { createCoursewareDocumentRuntime() { throw new Error("Inspection must not open a document"); }, createBackgroundCoursewareEditor() { throw new Error("Inspection must not open a window"); } };
     if (id === "../courseware-native-assessment-media") return { createNativeAssessmentMedia: () => ({ tts: {}, images: {}, assessments: {} }) };
     if (id === "../courseware-native-library") return { routeNativeMediaLibrary() {} };
-    if (id === "../courseware-delivery") return { CoursewareDelivery: class {} };
+    if (id === "../courseware-delivery") return { CoursewareDelivery: class { constructor(input) { delivery = input; } } };
     if (id === "../courseware-delivery-export") return { coursewareDeliveryFingerprint() {}, exportNativeDelivery() {} };
     if (id === "../courseware-native-package") return { readNativeTeachingPackage() {} };
     if (id === "../courseware-native-music") return { CoursewareNativeMusic: class {} };
@@ -85,9 +87,14 @@ test("inspection IPC authenticates sender and accepts only a host-selected saved
       ipcMain: {}, handleWithEvent: (channel, handler) => handlers.set(channel, handler),
       assertMainWindowSender(event) { if (event.sender.id !== 1) throw new Error("PERMISSION_DENIED"); },
     },
-    getViewingSessionId: () => null, onChatBridgeReady() {},
+    getViewingSessionId: () => viewing, onChatBridgeReady() {},
+    authSession: {
+      getCoursewarePrincipal: () => ({ assertCurrent() { if (!account) throw new Error("account changed"); } }),
+      getCoursewareOnlineClient: () => ({ async bindDesktopDocument(...args) { deliveryCalls.push(["bind", ...args]); } }),
+      async coursewareDeliveryRequest(...args) { deliveryCalls.push(["request", ...args]); return {}; },
+    },
     getMainWindow: () => null, getWorkspaceRoot: async () => null, getExtraRoots: async () => [], sendToRenderer() {},
-    getHost: () => ({ async call(method, params) { calls.push([method, params]); throw new Error("Worker missing"); } }),
+    getHost: () => ({ async call(method, params) { calls.push([method, params]); if (method === "courseware.task.get") return { task: { teamProjectId } }; throw new Error("Worker missing"); } }),
   });
   for (const channel of ["start", "status", "cancel", "snapshot-capture", "teaching-open", "teaching-write", "teaching-lock", "teaching-confirm", "teaching-review", "teaching-adopt", "candidate-review", "candidate-decide"]) {
     await assert.rejects(handlers.get(channel)({ sender: { id: 2 } }, { checkId: "anything" }), /PERMISSION_DENIED/);
@@ -144,4 +151,15 @@ test("inspection IPC authenticates sender and accepts only a host-selected saved
   await assert.rejects(handlers.get("status")(event, { checkId: state.checkId }, "extra"), /Unexpected/);
   await assert.rejects(handlers.get("cancel")(event, { checkId: state.checkId, path: "/etc/passwd" }), /Unknown inspection/);
   assert.deepEqual(calls, [["courseware.parseStart", { path: "/workspace/saved.pptx" }]]);
+  viewing = "chat-1";
+  teamProjectId = "team-1";
+  await delivery.request("sync", { documentId: "native-doc" });
+  assert.deepEqual(deliveryCalls, [["bind", "team-1", "native-doc"], ["request", "sync", { documentId: "native-doc" }]]);
+  deliveryCalls.length = 0; teamProjectId = undefined;
+  await delivery.request("sync", { documentId: "personal-doc" });
+  assert.deepEqual(deliveryCalls, [["request", "sync", { documentId: "personal-doc" }]]);
+  account = false; deliveryCalls.length = 0;
+  await assert.rejects(delivery.request("sync", { documentId: "native-doc" }), /account changed/);
+  assert.deepEqual(deliveryCalls, []);
+
 });

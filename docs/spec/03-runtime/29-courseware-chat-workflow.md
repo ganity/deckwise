@@ -1657,3 +1657,34 @@ The composer can attach a revision-checked image from the platform visual librar
 Scene plans list relevant attachment hashes in each illustrated page's optional `visualSettingIds`. They participate in approval and page identity. The image service accepts one reference, so Main fits the selected images into a single JPEG. On later pages the first panel shows the approved cover style. The prompt identifies each panel. The Host journals the actual wire hash and bytes before submission, including for the cover. Decomposition still uses just the selected page master.
 
 For ordinary PPT Master illustrations, workflow lookup materializes the selected attachments with their image extensions. The agent supplies the relevant paths per illustration in the official manifest's `reference_images`. For generated Quiz option art, the image request can use the subject's references and recover its pinned sheet during refresh.
+
+## Script-driven creation
+
+Plain (PPT Master) and Scene creation offer three peer choices: direct, story first,
+and supplied narration. The narration input accepts UTF-8 TXT/Markdown with
+consecutive `P1`, `Page 1`, or Chinese page headings. The existing 30-body-page
+limit applies; each page must contain speech. Reject missing labels, gaps and
+empty pages before task creation. Preserve words, punctuation and line segments.
+
+Host persists `task.scriptPages` and sets the body-page requirement from their
+count. Story and import tasks cannot use this option. Planning, Scene image
+review and existing export approvals still apply. Each script page maps to one
+body page in order. Independent Quiz and interaction pages are additional, never
+replacements. Both planning and native adoption check the body count.
+
+Compilation embeds the exact speech and portable preserve-policy enrichment in
+the native PPTX before TTS. Logical page/action IDs retain their bindings across
+assessment insertion and restart. Existing TTS and teaching-effect operations
+complete saved speech without paraphrasing it. Accepted visuals remain fixed;
+prefer spotlight and avoid simultaneous spotlight/highlight. Animation counts
+remain guidance rather than generation blockers.
+
+## Visual setting selection
+
+The existing setting library picker supports multiple checked images and one
+batch Add action. Keep original image bytes and provenance. Apply the existing
+composer count/aggregate limits before persistence; never save a partial batch
+when downloading or validation fails. Single-image callers remain compatible.
+The modal is centered below the titlebar safe area, with a non-draggable close
+button and scrolling contents. Escape and the close button dismiss it even while
+an attachment request is pending; a stale response cannot close a newer modal.

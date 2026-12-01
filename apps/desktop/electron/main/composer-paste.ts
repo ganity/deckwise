@@ -237,3 +237,5 @@ export async function importComposerFiles(
     }),
   );
 }
+
+export { MAX_FILES as COMPOSER_MAX_FILES, MAX_TOTAL_BYTES as COMPOSER_MAX_TOTAL_BYTES };

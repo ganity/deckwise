@@ -53,6 +53,23 @@ export const zhCN = {
     "audioRequired": "请先生成完整讲解音频，再同步平台。",
     "unsupported": "课件中有无法完整转换的教学步骤，请先在预览中检查并修复。"
 },
+  coursewareDesktop: {
+    "missing": "这台电脑没有可编辑的源稿。请在原电脑打开，或先在原电脑将课件归属团队。",
+    "ambiguous": "找到多份本地源稿，请在课件列表中选择正确的一份打开。",
+    "tenant": "该课件属于其他组织，请登录对应组织的账号。",
+    "failed": "无法打开课件，请检查登录账号、团队权限和网络后，再点击网页中的桌面版入口。"
+},
+  coursewareScript: {
+    startPrompt: "请根据已上传的逐页讲解词生成完整课件。保留原文和顺序，每页讲解词对应一页正文，按教学需要另加 Quiz 和交互页。画面确认后完成配音、聚光等教学效果。",
+    mode: "按讲解词生成",
+    hint: "上传逐页讲解词，生成对应页面、配音和教学效果。",
+    upload: "上传讲解词（TXT / Markdown）",
+    format: "使用 UTF-8 文本，以 P1、P2… 或第 1 页、第 2 页… 分页，支持 1～30 页正文。Quiz 和交互页另外添加。",
+    count: "{{name}} · {{count}} 页正文，Quiz 和交互页另计。",
+    page: "讲解词第 {{number}} 页",
+    required: "请先上传逐页讲解词。",
+    invalid: "请使用 2 MiB 以内的 UTF-8 TXT 或 Markdown 文件，从 P1 开始连续分页，支持 1～30 页正文，每页都需要讲解内容。",
+  },
   coursewareStory: {
     directHint: "从主题或教材开始设计课件。",
     plot: "故事内容",
@@ -490,6 +507,8 @@ export const zhCN = {
     placeholderHomeHint: "例如：小学三年级数学《认识分数》，15 页，清新插画风",
     placeholderShortcut: "Shift+Enter 换行 · 点击发送提交",
     visualSettings: "设定图库",
+    settingSelected: "已选择 {{count}} 张",
+    addSettingSelected: "添加所选图片",
     noSettingImages: "这个图库里还没有设定图。",
     addFiles: "添加文件",
     filesAttached: "已将 {{count}} 项加入草稿",

@@ -1,5 +1,5 @@
-import { registerCoursewarePlayerScheme } from "../courseware-player-preview";
-import { app, BrowserWindow, Menu } from "electron";
+import { coursewarePlayerScheme } from "../courseware-player-preview";
+import { app, BrowserWindow, Menu, protocol } from "electron";
 import {
   APP_NAME,
   APP_VERSION,
@@ -13,7 +13,7 @@ import {
 import { installApplicationMenu } from "../application-menu";
 import {
   installPluginAssetProtocol,
-  registerPluginAssetScheme,
+  pluginAssetScheme,
 } from "../plugin-asset-protocol";
 import { applyNetworkProxyFromAppSettings } from "../network-proxy";
 import { readCloseBehavior } from "../window-preferences";
@@ -33,7 +33,7 @@ import type { PluginRuntime } from "../plugin-runtime";
 import { runSessionListProbe } from "../session-list-probe";
 import {
   installEditorHostProtocol,
-  registerEditorHostScheme,
+  editorHostScheme,
 } from "../editor-host-protocol";
 
 type IpcInvoker = (
@@ -101,9 +101,8 @@ export type StartupDependencies = {
 export function registerApplicationStartup(deps: StartupDependencies): void {
   // Electron only accepts scheme privileges before the app is ready, and this
   // runs from the composition root, before the `whenReady` promise can settle.
-  registerPluginAssetScheme();
-  registerEditorHostScheme();
-  registerCoursewarePlayerScheme();
+  // Electron replaces privilege lists on each call; register every scheme together.
+  protocol.registerSchemesAsPrivileged([pluginAssetScheme, editorHostScheme, coursewarePlayerScheme]);
   void app.whenReady().then(async () => {
     const {
       hasSingleInstanceLock,

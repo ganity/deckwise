@@ -1,4 +1,4 @@
-import { protocol } from "electron";
+import { protocol, type CustomScheme } from "electron";
 import { readFileSync } from "node:fs";
 import { THEME_ASSET_SCHEME } from "@pi-desktop/plugin-sdk";
 
@@ -48,20 +48,16 @@ function notFound(): Response {
  * from treating the reference as mixed content, and the fetch/CORS pair is what
  * a stylesheet `url()` and a cross-origin webfont need.
  */
-export function registerPluginAssetScheme(): void {
-  protocol.registerSchemesAsPrivileged([
-    {
-      scheme: THEME_ASSET_SCHEME,
-      privileges: {
-        standard: true,
-        secure: true,
-        supportFetchAPI: true,
-        corsEnabled: true,
-        stream: true,
-      },
-    },
-  ]);
-}
+export const pluginAssetScheme: CustomScheme = {
+  scheme: THEME_ASSET_SCHEME,
+  privileges: {
+    standard: true,
+    secure: true,
+    supportFetchAPI: true,
+    corsEnabled: true,
+    stream: true,
+  },
+};
 
 /** Install the request handler. Call once, after the app is ready. */
 export function installPluginAssetProtocol(resolve: PluginAssetResolver): void {

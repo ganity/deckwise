@@ -13,7 +13,7 @@ import { runSceneImagePipeline } from "./courseware-scene-image-pipeline";
 import { CoursewareSceneGeneration, type SceneCourseGenerationServices } from "./courseware-scene-generation";
 
 type Host = { call<T>(method: string, params: unknown): Promise<T> };
-type Task = { storyFirst?: boolean; taskType: "plain" | "scene" | "import"; educationContext?: CoursewareEducationContext;
+type Task = { scriptPages?: import("@pi-desktop/shared").CoursewareScriptPage[]; storyFirst?: boolean; taskType: "plain" | "scene" | "import"; educationContext?: CoursewareEducationContext;
   importPath?: string; generatedPath?: string; canonicalProjectId?: string };
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 
@@ -60,7 +60,7 @@ export class CoursewareChatWorkflow {
     const compilation = this.compilation?.sessionId === sessionId && this.compilation.planSha256 === plan?.sha256
       ? { planSha256: this.compilation.planSha256, state: this.compilation.state, ...(this.compilation.message ? { message: this.compilation.message } : {}) } : undefined;
     return { workspace: { root: session.projectPath, projectsDirectory: resolve(session.projectPath, ".deckwise-ppt/projects"),
-      ...(task?.taskType === "scene" ? { scenePlanPath: resolve(session.projectPath, sceneCoursePlanRelativePath(sessionId)) } : {}) }, ...(task?.storyFirst ? { story } : {}), ...(compilation ? { compilation } : {}), task: task ? { taskType: task.taskType, ...(task.storyFirst ? { storyFirst: true } : {}), ...(task.educationContext ? { educationContext: task.educationContext } : {}),
+      ...(task?.taskType === "scene" ? { scenePlanPath: resolve(session.projectPath, sceneCoursePlanRelativePath(sessionId)) } : {}) }, ...(task?.storyFirst ? { story } : {}), ...(compilation ? { compilation } : {}), task: task ? { taskType: task.taskType, ...(task.scriptPages ? { scriptPages: task.scriptPages } : {}), ...(task.storyFirst ? { storyFirst: true } : {}), ...(task.educationContext ? { educationContext: task.educationContext } : {}),
       imported: !!task.importPath, generated: !!task.generatedPath || !!task.canonicalProjectId,
       ...(task.canonicalProjectId ? { canonicalProjectId: task.canonicalProjectId } : {}),
       ...((task.generatedPath ?? task.importPath) ? { sourcePath: task.generatedPath ?? task.importPath } : {}) } : null, plan };
@@ -122,7 +122,7 @@ export class CoursewareChatWorkflow {
       if (name === "courseware_presentation_prepare") {
         if (view.task.generated || view.task.imported) throw new Error("Resume saved teaching; do not replace adopted Office content with SVG");
         return preparePresentation({ workspace: owner.session.projectPath, args: input,
-          bodyPageLimit: view.task.educationContext?.bodyPageLimit, checkCounts: (types, prompts) => this.checkPresentationCounts?.(sessionId,
+          bodyPageLimit: view.task.educationContext?.bodyPageLimit, scriptBodyPageCount: view.task.scriptPages?.length, checkCounts: (types, prompts) => this.checkPresentationCounts?.(sessionId,
             (owner.session?.messages ?? []).flatMap(m => m.role === "user" && m.content ? [m.content] : []), types, prompts) ?? Promise.resolve(), check });
       }
       return adoptPresentation({ host, workspace: owner.session.projectPath, sessionId, args: input, check, review: this.reviewPresentation });

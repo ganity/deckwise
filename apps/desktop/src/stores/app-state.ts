@@ -109,6 +109,7 @@ export type CoursewareTaskSetup = {
   educationContext: CoursewareEducationContext;
   initialPrompt?: string;
   storyFirst?: boolean;
+  scriptPages?: import("@pi-desktop/shared").CoursewareScriptPage[];
 };
 
 export type AppState = {

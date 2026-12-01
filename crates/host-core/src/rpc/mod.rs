@@ -1875,6 +1875,7 @@ async fn handle_request(
         | "courseware.material.record"
         | "courseware.material.read"
         | "courseware.material.list"
+        | "courseware.task.findDocument"
         | "courseware.task.get"
         | "courseware.task.bindTeam"
         | "courseware.task.attachImport"

@@ -325,8 +325,14 @@ export function createSessionCoordination({
     const sessionId = created.session.id;
     if (options.courseware) {
       try {
-        await api.coursewareTaskSet(sessionId, options.courseware.taskType, options.courseware.educationContext,
-          ...(options.courseware.storyFirst ? [true] as const : []));
+        const setup = options.courseware;
+        if (setup.scriptPages) {
+          await api.coursewareTaskSet(sessionId, setup.taskType, setup.educationContext, false, setup.scriptPages);
+        } else if (setup.storyFirst) {
+          await api.coursewareTaskSet(sessionId, setup.taskType, setup.educationContext, true);
+        } else {
+          await api.coursewareTaskSet(sessionId, setup.taskType, setup.educationContext);
+        }
       } catch (error) {
         // Keep the empty session recoverable without presenting an unconfigured task as ready.
         commitCreatedEmptySession(created.session, { activate: false });

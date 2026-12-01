@@ -95,3 +95,14 @@ test("navigation during creation cannot install a brief into another Chat", asyn
   assert.equal(f.state.composerPrefill, null);
   assert.equal(f.state.sessions[0].id, "created");
 });
+
+test("script generation persists exact source pages before activation for either route", async t => {
+  const scriptPages = [{ pageNumber: 1, segments: ["Hello.  1.25 kg."] }, { pageNumber: 2, segments: ["Second page."] }];
+  for (const taskType of ["plain", "scene"]) {
+    const f = fixture(t);
+    await f.slice.newSession({ projectPath: "/workspace", courseware: { ...courseware, taskType, scriptPages } });
+    assert.deepEqual(f.calls[1], ["task", "created", taskType, courseware.educationContext, false, scriptPages]);
+    assert.equal(f.state.activeSessionId, "created");
+    assert.deepEqual(f.state.messages, []);
+  }
+});

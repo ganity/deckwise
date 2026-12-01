@@ -180,7 +180,17 @@ export function registerPptEditorIpc(input: {
       return { bytes: result.bytes, source: { documentId: result.documentId, fingerprint: result.fingerprint } };
     },
     upload: bytes => input.authSession.uploadCoursewareDelivery(bytes),
-    request: (action, payload) => input.authSession.coursewareDeliveryRequest(action, payload),
+    request: async (action, payload) => {
+      if (action === "sync") {
+        const principal = input.authSession.getCoursewarePrincipal(), sessionId = input.getViewingSessionId(), host = getHost();
+        if (!sessionId || !host) throw new Error("Courseware session is unavailable");
+        const { task } = await host.call<{ task?: { teamProjectId?: string } }>("courseware.task.get", { sessionId });
+        principal.assertCurrent(); assertClassroomOwner(sessionId);
+        if (task?.teamProjectId) await input.authSession.getCoursewareOnlineClient().bindDesktopDocument(task.teamProjectId, String(payload.documentId));
+        principal.assertCurrent(); assertClassroomOwner(sessionId);
+      }
+      return input.authSession.coursewareDeliveryRequest(action, payload);
+    },
   });
   registrar.handleWithEvent(IPC.invoke.coursewareDelivery, async (event, payload: unknown, ...extra: unknown[]) => {
     registrar.assertMainWindowSender(event);

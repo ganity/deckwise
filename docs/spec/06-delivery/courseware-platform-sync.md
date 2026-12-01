@@ -15,3 +15,28 @@ Acceptance sequence:
 9. Verify a legacy PPT import/course publication still uses its original behavior.
 
 Implementation rationale and deployment prerequisites: [delivery ADR](../../adr/courseware-platform-delivery.md).
+
+## Open a desktop source from the platform
+
+Courses with `coursewareDocumentId` display the desktop-origin badge and a
+DeckWise entry in the course list and editor. `GET /courses/{id}/desktop-edit`
+rechecks the current course and team permissions and returns identifiers only.
+The installed application accepts `deckwise://courseware/open?courseId=N&tenantId=N`.
+Do not put credentials, signed storage URLs, local paths or server addresses in
+links. Desktop reauthorizes through its configured Platform and rejects a tenant
+mismatch. Pending links survive the login screen. Viewer access remains read-only.
+
+A personal course opens its unique original local source for the creator. If it
+is absent or ambiguous, explain how to open the original computer/source rather
+than importing platform playback content as an editable PPTX. A team-bound course
+opens the existing server source through the normal WiseOffice team workflow;
+platform membership cannot be bypassed by a deep link. Platform edits remain
+one-way and do not synchronize back to a personal source.
+
+Explicit platform synchronization binds the actual native source document ID to
+its already assigned team project. Existing local team tasks establish the same
+binding on their next synchronization. Online preparation keeps its existing
+workflow and does not depend on this metadata endpoint.
+Bindings are immutable and unique per tenant; retries are idempotent. Deployment
+requires `migration-20261127-courseware-desktop-open.sql` after the existing team
+migrations. There are no new secrets, environment variables, or transfer services.

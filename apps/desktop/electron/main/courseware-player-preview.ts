@@ -5,15 +5,13 @@ import { tmpdir } from "node:os";
 import { Readable } from "node:stream";
 import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { BrowserWindow, protocol, type IpcMain } from "electron";
+import { BrowserWindow, protocol, type IpcMain, type CustomScheme } from "electron";
 import type { CoursewareFixedBuildCoordinator } from "./courseware-fixed-build";
 import type { CoursewareMediaClient, CoursewareTeamFixedPlayback } from "./courseware-media";
 import { openCoursewareBuildFiles } from "./courseware-build-files";
 import type { MaicClassroom } from "@pi-desktop/courseware-runtime/node";
 
-export function registerCoursewarePlayerScheme() {
-  protocol.registerSchemesAsPrivileged([{ scheme: "deckwise-player", privileges: { standard: true, secure: true, stream: true } }]);
-}
+export const coursewarePlayerScheme: CustomScheme = { scheme: "deckwise-player", privileges: { standard: true, secure: true, stream: true } };
 
 export const COURSEWARE_PLAYER_READ = "deckwise-fixed-player:read";
 type TeamMedia = Pick<CoursewareMediaClient, "getTeamFixedPlayback" | "downloadTeamFixedFile">;

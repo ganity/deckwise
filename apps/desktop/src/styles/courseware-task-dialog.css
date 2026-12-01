@@ -24,7 +24,7 @@
 .courseware-task-choice small { display: block; margin-top: 4px; color: var(--ds-text-muted); font-size: var(--text-xs-plus); }
 .courseware-task-dialog .courseware-task-education { margin-top: 24px; }
 .courseware-task-dialog .courseware-task-modes { margin-top: 24px; }
-.courseware-mode-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 205px), 1fr)); gap: 10px; }
+.courseware-mode-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 .courseware-mode-option {
   display: grid; grid-template-columns: auto 1fr auto; align-items: center; align-content: start; gap: 8px;
   padding: 14px; border: 1px solid var(--ds-border-default); border-radius: var(--radius-md); cursor: pointer;
@@ -57,4 +57,13 @@
   .courseware-task-overlay { padding: 12px; }
   .courseware-task-dialog { max-height: calc(100dvh - 24px); }
   .courseware-task-fields { grid-template-columns: minmax(0, 1fr); }
+}
+
+.courseware-script-input { margin-top: 20px; }
+.courseware-script-input small { color: var(--ds-text-secondary); }
+.courseware-script-pages { max-height: 220px; overflow: auto; border: 1px solid var(--ds-border-default); border-radius: var(--radius-md); padding: 12px; }
+.courseware-script-pages p { white-space: pre-wrap; margin-block: 8px 16px; font-size: var(--text-sm); }
+
+@media (max-width: 560px) {
+  .courseware-mode-options { grid-template-columns: 1fr; }
 }

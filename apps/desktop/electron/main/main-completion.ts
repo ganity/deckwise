@@ -1,3 +1,4 @@
+import { generationScriptPrompt } from "@pi-desktop/shared";
 import type { Context } from "@earendil-works/pi-ai";
 import {
   completeOneShot,
@@ -172,13 +173,13 @@ export function createMainCompletion({
   const planSceneCourseware = async (input: Parameters<typeof createSceneCoursePlan>[0]) => {
     const host = getHost();
     if (!host) throw new Error("Host unavailable during scene planning");
-    const { task } = await host.call<{ task: { storyFirst?: boolean } | null }>("courseware.task.get", { sessionId: input.sessionId });
+    const { task } = await host.call<{ task: { storyFirst?: boolean; scriptPages?: import("@pi-desktop/shared").CoursewareScriptPage[] } | null }>("courseware.task.get", { sessionId: input.sessionId });
     const { story } = task?.storyFirst
       ? await host.call<{ story: import("@pi-desktop/shared").CoursewareStoryState | null }>("courseware.story.get", { sessionId: input.sessionId })
       : { story: null };
     if (getHost() !== host) throw new Error("Host changed during scene planning");
     if (task?.storyFirst && (!story?.draft || !story.sha256 || story.sha256 !== story.approvedSha256)) throw new Error("Confirm the teaching story first");
-    return createSceneCoursePlan({ ...input, story: story ?? undefined }, complete);
+    return createSceneCoursePlan({ ...input, brief: [input.brief, generationScriptPrompt(task?.scriptPages)].filter(Boolean).join("\n\n"), story: story ?? undefined }, complete);
   };
   const buildSceneCourseware = async (input: Parameters<typeof buildSceneCourseDeck>[0]) => {
     const url = coursewareAuthoringUrl();

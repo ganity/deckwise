@@ -90,7 +90,10 @@ export function useComposerAttachments({
     try {
       // The picker accepts regular files; the importer classifies images from
       // MIME/extension metadata after selection.
-      if (isInputBlocked) return;
+      if (isInputBlocked) {
+        if (setting) throw new Error("Attachments are temporarily unavailable; try again when the composer is ready");
+        return;
+      }
       const result = setting ? undefined : await api.pickFiles();
       if (!setting && !result?.token) return;
 
@@ -150,6 +153,7 @@ export function useComposerAttachments({
         setPasting(false);
       }
     } catch (error) {
+      if (setting) throw error;
       showErrorToast(t, error);
     }
   };

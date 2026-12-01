@@ -436,6 +436,9 @@ export const api = {
   pollQrLogin: (ticket: string) =>
     invoke<DesktopAuthState>(IPC.invoke.authPollQr, { ticket }),
   logout: () => invoke<DesktopAuthState>(IPC.invoke.authLogout),
+  coursewareDesktopPending: () => invoke<{ id: number; courseId: number; tenantId: number } | null>(IPC.invoke.coursewareDesktopPending),
+  coursewareDesktopResolve: (id: number) => invoke<{ teamProjectId: string | null; sessionId: string | null }>(IPC.invoke.coursewareDesktopResolve, id),
+  coursewareDesktopAcknowledge: (id: number) => invoke<void>(IPC.invoke.coursewareDesktopAcknowledge, id),
   coursewareTeamProjects: () =>
     invoke<CoursewareTeamProject[]>(IPC.invoke.coursewareTeamProjects),
   coursewareGroups: <R extends import("@pi-desktop/shared").CoursewareGroupRequest>(request: R) =>
@@ -700,7 +703,7 @@ export const api = {
   visualSettingLibraries: () => invoke<{ id: number; name: string; revision: number }[]>(IPC.invoke.visualSettingLibrary),
   visualSettingItems: (libraryId: number) => invoke<{ id: number; name: string; type: string; description: string;
     images: { id: number; name: string; preview?: string }[] }[]>(IPC.invoke.visualSettingImages, libraryId),
-  attachVisualSetting: (sessionId: string, pick: { libraryId: number; revision: number; itemId: number; imageId: number }) =>
+  attachVisualSetting: (sessionId: string, pick: { libraryId: number; revision: number } & ({ itemId: number; imageId: number } | { selections: Array<{ itemId: number; imageId: number }> })) =>
     invoke<{ files: ComposerPastedFile[] }>(IPC.invoke.visualSettingAttach, { sessionId, ...pick }),
   pickPhotos: () =>
     invoke<{ token: string | null; canceled?: boolean }>(IPC.invoke.composerPickPhotos),
@@ -1228,8 +1231,8 @@ export const api = {
     invoke<CoursewareCanvasMusicPreview>(IPC.invoke.coursewareCanvasMusicExportArchive, { sessionId, intentId }),
   coursewareCanvasMusicAdopt: (request: CoursewareCanvasMusicAdoptRequest) =>
     invoke<CoursewareTeachingView>(IPC.invoke.coursewareCanvasMusicAdopt, request),
-  coursewareTaskSet: (sessionId: string, taskType: CoursewareTaskType, educationContext?: CoursewareEducationContext, storyFirst?: boolean) =>
-    invoke<{ task: { taskType: CoursewareTaskType; educationContext?: CoursewareEducationContext } }>(IPC.invoke.coursewareTaskSet, { sessionId, taskType, educationContext, ...(storyFirst ? { storyFirst: true } : {}) }),
+  coursewareTaskSet: (sessionId: string, taskType: CoursewareTaskType, educationContext?: CoursewareEducationContext, storyFirst?: boolean, scriptPages?: import("@pi-desktop/shared").CoursewareScriptPage[]) =>
+    invoke<{ task: { taskType: CoursewareTaskType; educationContext?: CoursewareEducationContext } }>(IPC.invoke.coursewareTaskSet, { sessionId, taskType, educationContext, ...(storyFirst ? { storyFirst: true } : {}), ...(scriptPages ? { scriptPages } : {}) }),
   coursewareTaskBindTeam: (sessionId: string, teamProjectId: string) =>
     invoke<{ task: { teamProjectId: string } }>(IPC.invoke.coursewareTaskBindTeam, { sessionId, teamProjectId }),
   coursewareStoryDecision: (sessionId: string, expectedRevision: number, sha256: string | null, action: "approve" | "disable") =>

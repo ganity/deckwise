@@ -1,5 +1,10 @@
 # DeckWise changes
 
+- Generate PPT Master and scene lessons from supplied, paginated narration,
+  preserving body-page scripts while adding independent assessments separately.
+  Select several visual references together in a titlebar-safe picker, and open
+  desktop-authored personal or team courseware from the platform with access checks.
+
 - Group team courseware actions in compact cards and explain how to prepare a
   missing online editing session.
 

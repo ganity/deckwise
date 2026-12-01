@@ -22,6 +22,7 @@ import { WindowControls } from "../../components/WindowControls";
 import { api } from "../../lib/api";
 import { useAppStore } from "../../stores/app-store";
 import { CollapsedTitlebarActions, RoutePending } from "./chrome";
+import { useDesktopCoursewareOpen } from "./useDesktopCoursewareOpen";
 import { useAppShellRuntime } from "./useAppShellRuntime";
 
 const SettingsPage = lazy(() =>
@@ -82,6 +83,8 @@ export function AppShell() {
   } = useAppShellRuntime();
 
   const [teamView, setTeamView] = useState<{ project: CoursewareTeamProject } | { manage: true }>();
+  const openLinkedTeam = useCallback((project: CoursewareTeamProject) => setTeamView({ project }), []);
+  useDesktopCoursewareOpen(ready, openLinkedTeam);
   const [managedGroup, setManagedGroup] = useState("");
   const [teamDirectory, setTeamDirectory] = useState<{ groups: CoursewareGroup[]; projects: CoursewareTeamProject[] }>();
   const [teamLoadError, setTeamLoadError] = useState(false);

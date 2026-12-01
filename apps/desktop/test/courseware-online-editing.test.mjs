@@ -1263,3 +1263,16 @@ test("original source grant and PPTX streaming work over real loopback HTTP with
     assert.equal(requests[1].authorization, undefined); assert.equal(requests[1].cookie, undefined);
   } finally { server.closeAllConnections(); await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve())); }
 });
+
+test("desktop document binding accepts a void receipt and resolving rechecks tenant and response identity", async () => {
+  const f = setup(url => json(url.endsWith("desktop-document") ? null : {
+    tenantId: 1, courseId: 42, documentId: "native-document", teamProjectId: projectId, readOnly: true,
+  }));
+  await f.client.bindDesktopDocument(projectId, "native-document");
+  assert.equal(f.calls[0][1].method, "PUT");
+  assert.deepEqual(JSON.parse(f.calls[0][1].body), { documentId: "native-document" });
+  assert.equal((await f.client.desktopCourse(42)).readOnly, true);
+  const foreign = setup(() => json({ tenantId: 3, courseId: 42, documentId: "native-document", teamProjectId: null, readOnly: false }));
+  await assert.rejects(foreign.client.desktopCourse(42), /INVALID_RESPONSE/);
+  await assert.rejects(f.client.desktopCourse(-1), /INVALID_REQUEST/);
+});

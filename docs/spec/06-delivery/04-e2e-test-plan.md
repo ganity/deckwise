@@ -56,6 +56,15 @@
 
 ## E2E-COURSEWARE-document-execution
 
+- Register all privileged Electron schemes in one pre-ready call. Load the actual
+  editor origin and require `isSecureContext` and `crypto.subtle.digest`; an editor
+  that cannot hash documents cannot qualify narration or media continuation.
+- Keep `sharp` and `@napi-rs/canvas` external to the Main bundle and ship their
+  native runtime dependencies. Verify the normal build boots without a local
+  externalization workaround before accepting generated-document execution.
+- Coverage: `apps/desktop/test/scheme-privileges.test.mjs` and
+  `apps/desktop/test/packaging-footprint.test.mjs`.
+
 - With document A open, switch to a different Chat and edit A through its bound
   native engine. Verify the save remains associated with A's original owner.
 - Edit closed scene/import documents B/C without replacing A. Retain page identities,
@@ -18794,3 +18803,24 @@ Exercise a malformed visual finding during a single-page focus repair. Reopen th
 ## Visual setting references
 
 Choose a library reference and a local chat attachment. Check a stale library revision before downloading. Bind both to the first illustrated Scene page and select just one for a later page. Check the submitted reference bytes, cover style ownership, resume after restart, and ordinary decomposition. For PPT Master, verify the emitted Seedream image payload contains the selected attachment bytes. Reopen a Quiz option request without resupplying IDs and verify that its reference and receipt are reused.
+
+## E2E-COURSEWARE-script-and-desktop-entry
+
+- For Plain and Scene choose supplied narration, upload two numbered body scripts,
+  and create a task. Confirm both source texts and body count survive Host restart.
+  Insert an independent Quiz and interaction between/after the body pages; compile
+  and reread the native PPTX. Assert exact speech, portable preserve bindings and
+  unchanged assessment prompts. Refuse missing/empty/gapped scripts before work.
+- Open the setting picker on Windows. Check that the close button is below native
+  controls, Escape works, and two images can be checked and attached together.
+  Change library, close during a request, reopen, and reject a stale catalog;
+  pending callbacks must not close a new modal or save a partial selection.
+- With the Platform migration applied, synchronize a prepared team source and invoke its
+  course link as Owner, Editor and Viewer. Revoke membership and retry. Reopen after
+  login and after application restart. Verify latest team source opens in embedded
+  WiseOffice without transferring through Platform. Also check personal source
+  absence/ambiguity, wrong tenant and malformed/path-bearing links.
+- Automated local tests cover script parsing, shared checks, Main packing/round
+  trip, Host persistence, source resolution, picker batch atomicity and Platform
+  authorization. Native Windows titlebar hit testing, installed protocol delivery
+  and live paid generation remain separate release acceptance checks.

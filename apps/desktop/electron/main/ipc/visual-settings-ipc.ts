@@ -1,7 +1,7 @@
 import { IPC } from "@pi-desktop/shared";
 import { net, session } from "electron";
 import { createPublicHttpsClient } from "../public-https-fetch";
-import { saveComposerPasteFiles } from "../composer-paste";
+import { saveComposerPasteFiles, COMPOSER_MAX_FILES, COMPOSER_MAX_TOTAL_BYTES } from "../composer-paste";
 import type { DesktopAuthSession } from "../auth-session";
 import type { IpcRegistrar } from "./types";
 
@@ -21,7 +21,12 @@ export function registerVisualSettings(registrar: IpcRegistrar, auth: DesktopAut
   });
   registrar.handleWithEvent(IPC.invoke.visualSettingAttach, async (event, input) => {
     registrar.assertMainWindowSender(event);
-    if (!input || !validId(input.libraryId) || !validId(input.itemId) || !validId(input.imageId) || !Number.isSafeInteger(input.revision))
+    if (!input || !validId(input.libraryId) || !Number.isSafeInteger(input.revision))
+      throw new Error("Invalid visual setting selection");
+    const selections: Array<{ itemId: number; imageId: number }> = input.selections ?? [{ itemId: input.itemId, imageId: input.imageId }];
+    if (!Array.isArray(selections) || !selections.length || selections.length > COMPOSER_MAX_FILES ||
+        selections.some(pick => !pick || !validId(pick.itemId) || !validId(pick.imageId)) ||
+        new Set(selections.map(pick => `${pick.itemId}/${pick.imageId}`)).size !== selections.length)
       throw new Error("Invalid visual setting selection");
     const host = getHost();
     if (!host || typeof input.sessionId !== "string" || !/^[a-zA-Z0-9_-]{1,128}$/u.test(input.sessionId)) throw new Error("Invalid visual setting chat");
@@ -40,39 +45,48 @@ export function registerVisualSettings(registrar: IpcRegistrar, auth: DesktopAut
       return library;
     };
     const library = await checkRevision();
-    const item = (await auth.visualSettings(input.libraryId)).find(row => row.id === input.itemId);
-    const image = item?.images.find((row: { id: number }) => row.id === input.imageId);
-    if (!image || typeof image.fileUrl !== "string") throw new Error("Image is no longer in the selected library");
-    check();
-    const client = createPublicHttpsClient({ fetchImpl: (url, init) => net.fetch(url, init),
-      lookupImpl: async host => (await session.defaultSession.resolveHost(host)).endpoints,
-      routeImpl: url => session.defaultSession.resolveProxy(url) });
-    await client.assertPublicUrl(image.fileUrl);
-    const response = await net.fetch(image.fileUrl, { credentials: "omit", redirect: "error", signal: AbortSignal.timeout(60000) });
-    if (!response.ok || !response.body) throw new Error("Could not download the selected visual setting");
-    const reader = response.body.getReader(), chunks: Uint8Array[] = [];
-    let size = 0;
-    try {
-      for (;;) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        size += value.byteLength;
-        if (size > 30 * 1024 * 1024) throw new Error("Visual setting image exceeds 30 MB");
-        chunks.push(value);
-      }
-    } finally { await reader.cancel(); }
-    const bytes = Buffer.concat(chunks, size);
-    const png = bytes.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex"));
-    const jpeg = bytes.subarray(0, 3).equals(Buffer.from([255, 216, 255]));
-    const webp = bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WEBP";
-    if (!png && !jpeg && !webp) throw new Error("Unsupported setting image; select PNG, JPEG or WebP");
+    const items = await auth.visualSettings(input.libraryId);
+    const filesToSave: Array<{ name: string; mimeType: string; data: ArrayBuffer }> = [];
+    let totalBytes = 0;
+    for (const pick of selections) {
+      const item = items.find(row => row.id === pick.itemId);
+      const image = item?.images.find((row: { id: number }) => row.id === pick.imageId);
+      if (!image || typeof image.fileUrl !== "string") throw new Error("Image is no longer in the selected library");
+      check();
+      const client = createPublicHttpsClient({ fetchImpl: (url, init) => net.fetch(url, init),
+        lookupImpl: async host => (await session.defaultSession.resolveHost(host)).endpoints,
+        routeImpl: url => session.defaultSession.resolveProxy(url) });
+      await client.assertPublicUrl(image.fileUrl);
+      const response = await net.fetch(image.fileUrl, { credentials: "omit", redirect: "error", signal: AbortSignal.timeout(60000) });
+      if (!response.ok || !response.body) throw new Error("Could not download the selected visual setting");
+      const reader = response.body.getReader(), chunks: Uint8Array[] = [];
+      let size = 0;
+      try {
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          size += value.byteLength;
+        totalBytes += value.byteLength;
+        if (totalBytes > COMPOSER_MAX_TOTAL_BYTES) throw new Error("Selected images exceed the attachment size limit (128 MB)");
+          if (size > 30 * 1024 * 1024) throw new Error("Visual setting image exceeds 30 MB");
+          chunks.push(value);
+        }
+      } finally { await reader.cancel(); }
+      const bytes = Buffer.concat(chunks, size);
+      const png = bytes.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex"));
+      const jpeg = bytes.subarray(0, 3).equals(Buffer.from([255, 216, 255]));
+      const webp = bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WEBP";
+      if (!png && !jpeg && !webp) throw new Error("Unsupported setting image; select PNG, JPEG or WebP");
+      await checkRevision();
+      const safe = (s: string) => s.replace(/[\\/]/g, "_").slice(0, 30);
+      const name = `setting_${input.libraryId}_v${library.revision}_${pick.itemId}_${pick.imageId}_${safe(item.name)}_${safe(image.name)}`;
+      filesToSave.push({
+        name: name + (png ? ".png" : jpeg ? ".jpg" : ".webp"), mimeType: png ? "image/png" : jpeg ? "image/jpeg" : "image/webp",
+        data: Uint8Array.from(bytes).buffer,
+      });
+    }
     await checkRevision();
-    const safe = (s: string) => s.replace(/[\\/]/g, "_").slice(0, 30);
-    const name = `setting_${input.libraryId}_v${library.revision}_${input.itemId}_${input.imageId}_${safe(item.name)}_${safe(image.name)}`;
-    const files = await saveComposerPasteFiles(dataDir, input.sessionId, [{
-      name: name + (png ? ".png" : jpeg ? ".jpg" : ".webp"), mimeType: png ? "image/png" : jpeg ? "image/jpeg" : "image/webp",
-      data: Uint8Array.from(bytes).buffer,
-    }]);
+    const files = await saveComposerPasteFiles(dataDir, input.sessionId, filesToSave);
     check();
     return { files };
   });

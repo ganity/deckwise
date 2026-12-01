@@ -1,3 +1,4 @@
+import { generationScriptPrompt } from "@pi-desktop/shared";
 import { readFile, stat } from "node:fs/promises";
 import { coursewareStoryPrompt } from "../courseware-story";
 import { DECKWISE_MANAGED_PROVIDER_ID, IPC, ErrorCodes, isGlobalPermissionMode, type AgentEventEnvelope, type AgentPromptRequest, type AgentSteerRequest, type UiMessage, type AgentQueuePushRequest, type AgentStopRequest, type AskToolResolution, type GlobalPermissionMode, type MessageUsage, type PlanExecutionFinishStatus, type PlanResolutionResult, type PlanResolveRequest, type PromptEnhancementRequest, type SessionSummarizeTitleRequest } from "@pi-desktop/shared";
@@ -71,7 +72,7 @@ function rejectNativeAgentOperation(sessionId: string): void {
   }
 }
 
-function deckWiseModelPrompt(content: string, nativeEditing = false, taskType: "plain" | "scene" | "import" = "plain", educationContext?: unknown, sessionId?: string, story?: import("@pi-desktop/shared").CoursewareStoryState | null, savedPptx = false): string {
+function deckWiseModelPrompt(content: string, nativeEditing = false, taskType: "plain" | "scene" | "import" = "plain", educationContext?: unknown, sessionId?: string, story?: import("@pi-desktop/shared").CoursewareStoryState | null, savedPptx = false, scriptPages?: import("@pi-desktop/shared").CoursewareScriptPage[]): string {
   if (story && (!story.sha256 || story.sha256 !== story.approvedSha256)) return coursewareStoryPrompt(story, taskType) + "\nSaved education settings: " + JSON.stringify(educationContext ?? {}) + "\nUser request and materials:\n" + content;
   const scenePlanning = !nativeEditing && taskType === "scene";
   const route = resolveCoursewareRoute(taskType === "plain" ? "presentation" : taskType, nativeEditing || (taskType === "plain" && savedPptx) ? "edit" : scenePlanning ? "plan" : "generate");
@@ -86,6 +87,7 @@ function deckWiseModelPrompt(content: string, nativeEditing = false, taskType: "
     : {};
   return [
     "DeckWise turn policy:",
+    generationScriptPrompt(scriptPages),
     ...(story ? [coursewareStoryPrompt(story, taskType)] : []),
     "- For an explicit request to design a teaching story before generating a new lesson, activate and call courseware_story_begin, read workflow, save the story and stop for human review before producing pages. Do not enable this merely because no lesson plan was supplied.",
     ...(taskType === "scene" || taskType === "plain" ? [
@@ -462,7 +464,7 @@ export function registerAgentIpc({
       { webSearchEnabled: req.webSearchEnabled === true },
     );
     sidecar.setProjectInstructionRoot(req.sessionId, launch.projectPath);
-    const taskResult = await host.call<{ task?: { taskType?: unknown; educationContext?: unknown; storyFirst?: boolean; importPath?: unknown; generatedPath?: unknown } | null }>(
+    const taskResult = await host.call<{ task?: { taskType?: unknown; educationContext?: unknown; scriptPages?: import("@pi-desktop/shared").CoursewareScriptPage[]; storyFirst?: boolean; importPath?: unknown; generatedPath?: unknown } | null }>(
       "courseware.task.get", { sessionId: req.sessionId },
     );
     const taskType = taskResult.task?.taskType ?? "plain";
@@ -602,7 +604,7 @@ export function registerAgentIpc({
           structuredDocuments,
         ),
         ...documentContexts,
-      ].filter(Boolean).join("\n\n"), Boolean(launch.sidecarParams.pptEditorBinding), taskType, taskResult.task?.educationContext, req.sessionId, storyResult.story, taskType === "plain" && typeof taskResult.task?.generatedPath === "string" && Boolean(taskResult.task.generatedPath.trim()));
+      ].filter(Boolean).join("\n\n"), Boolean(launch.sidecarParams.pptEditorBinding), taskType, taskResult.task?.educationContext, req.sessionId, storyResult.story, taskType === "plain" && typeof taskResult.task?.generatedPath === "string" && Boolean(taskResult.task.generatedPath.trim()), taskResult.task?.scriptPages);
     } catch (error) {
       if (documentCleanupUrls.length) void cleanupDocuments(documentCleanupUrls).catch(() => undefined);
       await finishTurn(req.sessionId, "error", (error as { errorCode?: string })?.errorCode, { turnId: durableTurnId });

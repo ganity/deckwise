@@ -1,4 +1,17 @@
 import { app } from "electron";
+import { queueDesktopCoursewareLink } from "../courseware-desktop-links";
+
+/** Register before boot so macOS cold-start URLs wait for authentication. */
+export function registerDesktopLinkProtocol(): void {
+  for (const arg of process.argv) queueDesktopCoursewareLink(arg);
+  app.on("open-url", (event, url) => {
+    event.preventDefault();
+    if (queueDesktopCoursewareLink(url)) app.emit("activate");
+  });
+  app.once("ready", () => {
+    if (app.isPackaged) app.setAsDefaultProtocolClient("deckwise");
+  });
+}
 
 export type ApplicationActivationDependencies = {
   restoreMainWindow: () => void;
@@ -19,7 +32,10 @@ export function registerApplicationActivation({
   // Launching PI-Desktop again is a request to see the app that is already
   // running, not to start another process. Electron hands that launch to the
   // lock holder, so the visible result matches the tray's Show action.
-  app.on("second-instance", restoreMainWindow);
+  app.on("second-instance", (_event, argv = []) => {
+    for (const arg of argv) queueDesktopCoursewareLink(arg);
+    restoreMainWindow();
+  });
 
   // macOS can activate the app without emitting `activate` (Cmd+Tab, App
   // Exposé, and Spotlight). Restore only when no window is visible, so opening

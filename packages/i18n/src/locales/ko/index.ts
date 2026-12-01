@@ -53,6 +53,8 @@ export const ko = {
     "audioRequired": "Generate all narration audio before synchronizing.",
     "unsupported": "Some teaching steps cannot be converted completely. Review and fix them in playback first."
 },
+  coursewareDesktop: en.coursewareDesktop,
+  coursewareScript: en.coursewareScript,
   coursewareStory: {
     directHint: "주제나 교재로 수업 자료를 만듭니다.",
     plot: "이야기",
@@ -497,6 +499,8 @@ export const ko = {
     placeholderHomeHint: "명령은 / · 파일은 @ 입력",
     placeholderShortcut: "줄바꿈은 Shift+Enter · 보내기를 눌러 제출",
     visualSettings: "설정 이미지",
+    settingSelected: "{{count}} selected",
+    addSettingSelected: "Add selected images",
     noSettingImages: "이 라이브러리에 설정 이미지가 없습니다.",
     addFiles: "파일 추가",
     filesAttached: "초안에 항목 {{count}}개 추가됨",

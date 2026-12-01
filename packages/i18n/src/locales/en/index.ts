@@ -51,6 +51,23 @@ export const en = {
     "audioRequired": "Generate all narration audio before synchronizing.",
     "unsupported": "Some teaching steps cannot be converted completely. Review and fix them in playback first."
 },
+  coursewareDesktop: {
+    "missing": "The editable source is not on this computer. Open DeckWise on the original computer or assign the courseware to a team there.",
+    "ambiguous": "Multiple local copies match this course. Open the correct source from your courseware list.",
+    "tenant": "This course belongs to another organization. Sign in to the matching organization.",
+    "failed": "Could not open this courseware. Check your account permissions and network, then try the desktop link again."
+},
+  coursewareScript: {
+    startPrompt: "Generate complete courseware from the uploaded page-by-page narration. Preserve the original speech and order, create exactly one body page per script page, and add necessary Quiz and interaction pages separately. Complete speech audio and synchronized teaching effects after visual approval.",
+    mode: "Generate from narration",
+    hint: "Upload page-by-page narration. Create matching pages, speech and teaching effects.",
+    upload: "Upload narration (TXT / Markdown)",
+    format: "Use UTF-8 text with P1, P2… or Page 1, Page 2… headings (up to 30 body pages). Quiz and interaction pages are added separately.",
+    count: "{{name}} · {{count}} body pages. Quiz and interaction pages are additional.",
+    page: "Script page {{number}}",
+    required: "Upload a paginated narration script first.",
+    invalid: "Use a UTF-8 TXT or Markdown file up to 2 MiB. Start with P1 and number 1–30 nonempty body pages consecutively.",
+  },
   coursewareStory: {
     directHint: "Start with the lesson topic or your materials.",
     plot: "Story",
@@ -495,6 +512,8 @@ export const en = {
     placeholderHomeHint: "Example: Grade 3 math, Fractions, 15 slides, clean illustrated style",
     placeholderShortcut: "Shift+Enter for newline · Use Send to submit",
     visualSettings: "Visual library",
+    settingSelected: "{{count}} selected",
+    addSettingSelected: "Add selected images",
     noSettingImages: "No setting images in this library.",
     addFiles: "Add files",
     filesAttached: "Added {{count}} item(s) to the draft",

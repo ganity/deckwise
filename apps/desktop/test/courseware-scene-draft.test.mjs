@@ -168,3 +168,15 @@ test("new drafts approve image lettering and an already approved native draft ca
   assert.equal(resumed.plan.sha256, saved.sha256);
   assert.equal(await readFile(path, "utf8"), JSON.stringify(native));
 });
+
+test("script mode requires one body page per supplied script before Scene approval", async t => {
+  const f = await fixture(t);
+  f.tasks.set("chat-a", { taskType: "scene", scriptPages: [{ pageNumber: 1, segments: ["Original one"] }, { pageNumber: 2, segments: ["Original two"] }], educationContext: { bodyPageLimit: 2 } });
+  await f.save("chat-a", JSON.stringify({ ...draft, bodyPageLimit: 2 }));
+  await assert.rejects(readSceneCourseDraft(f.host, { sessionId: "chat-a" }), /exactly 2 script body pages/);
+  const matching = { ...draft, bodyPageLimit: 2, pages: [draft.pages[0], { ...draft.pages[0], title: "Body two" }] };
+  await f.save("chat-a", JSON.stringify(matching));
+  const { plan } = await readSceneCourseDraft(f.host, { sessionId: "chat-a" });
+  const approved = await approveSceneCourseDraft(f.host, { sessionId: "chat-a", sha256: plan.sha256 });
+  assert.equal(approved.plan.approvedSha256, plan.sha256);
+});

@@ -1,4 +1,5 @@
 import type { BrowserWindow } from "electron";
+import { pendingDesktopCoursewareLink, acknowledgeDesktopCoursewareLink, resolveDesktopCoursewareLink } from "../courseware-desktop-links";
 import { IPC } from "@pi-desktop/shared";
 import type { DesktopAuthSession } from "../auth-session";
 import { CoursewareOnlineViewController } from "../courseware-online-view";
@@ -21,6 +22,21 @@ export function registerCoursewareOnlineIpc(input: {
   getWorkspaceRoot(): Promise<string | null>;
   getViewingSessionId(): string | null;
 }): () => void {
+  for (const channel of [IPC.invoke.coursewareDesktopPending, IPC.invoke.coursewareDesktopResolve, IPC.invoke.coursewareDesktopAcknowledge]) {
+    input.registrar.handleWithEvent(channel, async (event, payload: unknown, ...extra: unknown[]) => {
+      input.registrar.assertMainWindowSender(event);
+      if (event.senderFrame !== event.sender.mainFrame || extra.length) throw new Error("COURSEWARE_DESKTOP_INVALID_REQUEST");
+      if (channel === IPC.invoke.coursewareDesktopPending) {
+        if (payload !== undefined) throw new Error("COURSEWARE_DESKTOP_INVALID_REQUEST");
+        return pendingDesktopCoursewareLink();
+      }
+      if (!Number.isSafeInteger(payload) || Number(payload) <= 0) throw new Error("COURSEWARE_DESKTOP_INVALID_REQUEST");
+      if (channel === IPC.invoke.coursewareDesktopAcknowledge) { acknowledgeDesktopCoursewareLink(Number(payload)); return; }
+      const host = input.getHost();
+      if (!host) throw new Error("COURSEWARE_DESKTOP_HOST_UNAVAILABLE");
+      return resolveDesktopCoursewareLink({ id: Number(payload), auth: input.authSession, host });
+    });
+  }
   let deployment;
   try { deployment = coursewareOnlineDeployment(); }
   catch { console.warn("[courseware-online] COURSEWARE_ONLINE_INVALID_DEPLOYMENT"); deployment = null; }

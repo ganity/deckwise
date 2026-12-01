@@ -53,6 +53,8 @@ export const tr = {
     "audioRequired": "Generate all narration audio before synchronizing.",
     "unsupported": "Some teaching steps cannot be converted completely. Review and fix them in playback first."
 },
+  coursewareDesktop: en.coursewareDesktop,
+  coursewareScript: en.coursewareScript,
   coursewareStory: {
     directHint: "Konu veya ders materyalleriyle başlayın.",
     plot: "Hikâye",
@@ -497,6 +499,8 @@ export const tr = {
     placeholderHomeHint: "Komutlar için / · dosyalar için @ yazın",
     placeholderShortcut: "Yeni satır için Shift+Enter · göndermek için Gönder",
     visualSettings: "Görsel kitaplığı",
+    settingSelected: "{{count}} selected",
+    addSettingSelected: "Add selected images",
     noSettingImages: "Bu kitaplıkta referans görseli yok.",
     addFiles: "Dosya ekle",
     filesAttached: "Taslağa {{count}} öğe eklendi",

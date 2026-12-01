@@ -22,6 +22,7 @@ pub(super) struct TaskSetParams {
     pub(super) task_type: String,
     #[serde(default)]
     pub(super) story_first: bool,
+    pub(super) script_pages: Option<Vec<ScriptPage>>,
     #[serde(default)]
     pub(super) education_context:
         Option<crate::db::courseware_projects::CoursewareEducationContext>,
@@ -130,4 +131,11 @@ pub(super) struct ConfirmParams {
     pub(super) expected_teaching_revision: String,
     #[serde(default)]
     pub(super) resolution: Option<crate::db::courseware_projects::chat_changes::ResolutionRequest>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct ScriptPage {
+    pub(super) page_number: usize,
+    pub(super) segments: Vec<String>,
 }

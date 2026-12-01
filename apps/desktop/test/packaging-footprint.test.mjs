@@ -38,10 +38,12 @@ const pluginPanelPreloadSource = await readFile(
   "utf8",
 );
 
-test("packaging installs only the updater and review parser runtime dependencies", () => {
+test("packaging installs only runtime dependencies that cannot be bundled", () => {
   assert.deepEqual(Object.keys(packageJson.dependencies).sort(), [
+    "@napi-rs/canvas",
     "electron-updater",
     "json5",
+    "sharp",
   ]);
 
   for (const dependency of [
@@ -124,7 +126,9 @@ test("main bundles JavaScript dependencies and externalizes only runtime modules
   assert.doesNotMatch(viteConfigSource, /externalizeDepsPlugin\s*\(/);
   // jiti is listed so the trusted-extension loader's lazy import never
   // enters the main bundle; main itself never loads it (spec 16 §4.2).
-  assert.match(viteConfigSource, /external:\s*\["electron-updater", "jiti", "jiti\/static"\]/);
+  assert.match(viteConfigSource, /external:\s*\["electron-updater", "jiti", "jiti\/static", "sharp", "@napi-rs\/canvas"\]/);
+  assert.equal(packageJson.dependencies.sharp, "0.34.5");
+  assert.equal(packageJson.dependencies["@napi-rs/canvas"], "0.1.96");
   assert.doesNotMatch(viteConfigSource, /node-pty/);
   assert.doesNotMatch(JSON.stringify(packageJson.dependencies), /node-pty/);
 });

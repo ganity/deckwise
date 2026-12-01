@@ -53,6 +53,8 @@ export const de = {
     "audioRequired": "Generate all narration audio before synchronizing.",
     "unsupported": "Some teaching steps cannot be converted completely. Review and fix them in playback first."
 },
+  coursewareDesktop: en.coursewareDesktop,
+  coursewareScript: en.coursewareScript,
   coursewareStory: {
     directHint: "Mit dem Thema oder Unterrichtsmaterial beginnen.",
     plot: "Geschichte",
@@ -488,6 +490,8 @@ export const de = {
     "placeholderHomeHint": "Geben Sie / für Befehle · @ für Dateien ein",
     "placeholderShortcut": "Umschalt+Eingabetaste für Zeilenumbruch · Verwenden Sie Senden, um zu senden",
     visualSettings: "Bildvorlagen",
+    settingSelected: "{{count}} selected",
+    addSettingSelected: "Add selected images",
     noSettingImages: "Keine Bildvorlagen in dieser Sammlung.",
     "addFiles": "Dateien hinzufügen und mehr",
     "filesAttached": "{{count}} Element(e) zum Entwurf hinzugefügt",

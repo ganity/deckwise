@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { CoursewareEducationContext, CoursewareTaskType } from "@pi-desktop/shared";
+import { parseGenerationScript, type CoursewareScriptPage, type CoursewareEducationContext, type CoursewareTaskType } from "@pi-desktop/shared";
 import { useAppStore } from "../stores/app-store";
 import { Button, portalOverlay, TooltipButton } from "./ui";
 import { IconBookOpen, IconClose, IconMonitor } from "./icons";
@@ -17,7 +17,11 @@ function TaskForm({ projectPath, onClose }: { projectPath: string; onClose: () =
   const { t } = useTranslation();
   const [taskType, setTaskType] = useState<CoursewareTaskType>("plain");
   const [education, setEducation] = useState<CoursewareEducationContext>({});
-  const [storyFirst, setStoryFirst] = useState(false);
+  const [creationMode, setCreationMode] = useState<"direct" | "story" | "script">("direct");
+  const [scriptPages, setScriptPages] = useState<CoursewareScriptPage[]>();
+  const [scriptName, setScriptName] = useState("");
+  const scriptRead = useRef(0);
+  useEffect(() => () => { scriptRead.current++; }, []);
   const [brief, setBrief] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -62,11 +66,15 @@ function TaskForm({ projectPath, onClose }: { projectPath: string; onClose: () =
     setBusy(true);
     setError(null);
     try {
+      if (taskType !== "import" && creationMode === "script" && !scriptPages?.length) throw new Error(t("coursewareScript.required"));
       const { visualStyle, ...teaching } = education;
       await useAppStore.getState().newSession({ projectPath, courseware: { taskType,
-        ...(taskType !== "import" && storyFirst ? { storyFirst: true } : {}),
+        ...(taskType !== "import" && creationMode === "story" ? { storyFirst: true } : {}),
+        ...(taskType !== "import" && creationMode === "script" ? { scriptPages } : {}),
         educationContext: { ...teaching, ...(taskType === "scene" && visualStyle?.trim() ? { visualStyle } : {}) },
-        ...(brief.trim() ? { initialPrompt: brief } : {}) } });
+        ...(taskType !== "import" && creationMode === "script"
+          ? { initialPrompt: [t("coursewareScript.startPrompt"), brief].filter(text => text.trim()).join("\n\n") }
+          : brief.trim() ? { initialPrompt: brief } : {}) } });
       onClose();
       requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>(".composer-input")?.focus());
     } catch (cause) {
@@ -112,18 +120,43 @@ function TaskForm({ projectPath, onClose }: { projectPath: string; onClose: () =
             {taskType !== "import" && <fieldset disabled={busy} className="courseware-task-modes">
               <legend>{t("coursewareStory.creationMode")}</legend>
               <div className="courseware-mode-options">
-                {([false, true] as const).map(story => {
-                  const ModeIcon = story ? IconBookOpen : IconMonitor;
-                  return <label key={String(story)} className="courseware-mode-option">
+                {(["direct", "story", "script"] as const).map(mode => {
+                  const ModeIcon = mode === "direct" ? IconMonitor : IconBookOpen;
+                  return <label key={mode} className="courseware-mode-option">
                     <ModeIcon size={19} aria-hidden="true" />
-                    <strong>{t(story ? "coursewareStory.first" : "coursewareStory.direct")}</strong>
-                    <input type="radio" name="creation-mode" checked={storyFirst === story}
-                      onChange={() => setStoryFirst(story)} />
-                    <small>{t(story ? "coursewareStory.modeHint" : "coursewareStory.directHint")}</small>
+                    <strong>{t(mode === "script" ? "coursewareScript.mode" : mode === "story" ? "coursewareStory.first" : "coursewareStory.direct")}</strong>
+                    <input type="radio" name="creation-mode" checked={creationMode === mode}
+                      onChange={() => setCreationMode(mode)} />
+                    <small>{t(mode === "script" ? "coursewareScript.hint" : mode === "story" ? "coursewareStory.modeHint" : "coursewareStory.directHint")}</small>
                   </label>;
                 })}
               </div>
             </fieldset>}
+            {taskType !== "import" && creationMode === "script" && <section className="courseware-script-input">
+              <label className="courseware-task-field">
+                <span>{t("coursewareScript.upload")}</span>
+                <input type="file" accept=".txt,.md,text/plain,text/markdown" disabled={busy} onChange={async event => {
+                  const file = event.target.files?.[0], current = ++scriptRead.current;
+                  setScriptPages(undefined); setScriptName(""); setError(null);
+                  if (!file) return;
+                  try {
+                    if (file.size > 2 * 1024 * 1024) throw new Error("SCRIPT_TOO_LARGE");
+                    const text = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer());
+                    const pages = parseGenerationScript(text);
+                    if (current !== scriptRead.current) return;
+                    setScriptPages(pages); setScriptName(file.name);
+                  } catch { if (current === scriptRead.current) setError(t("coursewareScript.invalid")); }
+                }} />
+                <small>{t("coursewareScript.format")}</small>
+              </label>
+              {scriptPages && <>
+                <p role="status">{t("coursewareScript.count", { count: scriptPages.length, name: scriptName })}</p>
+                <div className="courseware-script-pages">{scriptPages.map(page => <details key={page.pageNumber}>
+                  <summary>{t("coursewareScript.page", { number: page.pageNumber })}</summary>
+                  <p>{page.segments.join("\n")}</p>
+                </details>)}</div>
+              </>}
+            </section>}
             <label className="courseware-task-field courseware-task-brief">
               <span>{t("coursewareTask.brief")}</span>
               <textarea className="field-input" value={brief} rows={3} maxLength={4000} disabled={busy}

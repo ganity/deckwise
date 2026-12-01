@@ -40,7 +40,7 @@ const pages = [
   { pageNumber: 3, teaching: { ...teaching, pageType: "interactive", requiredObjects: [], question: { text: "Introduce your family.", response: { kind: "discussion", options: [], answerIndices: [] }, referenceAnswer: { summary: "This is my family.", keyPoints: ["family"] } } } },
 ];
 
-async function fixture(t, fixed = false) {
+async function fixture(t, fixed = false, scriptPages) {
   const dir = await mkdtemp(join(tmpdir(), "presentation-teaching-"));
   const workspace = join(dir, "workspace"), data = join(dir, "data"), project = join(workspace, ".deckwise-ppt/projects/family");
   for (const folder of ["exports", "notes", "svg_output", "validation"]) await mkdir(join(project, folder), { recursive: true });
@@ -67,7 +67,7 @@ async function fixture(t, fixed = false) {
   let host = new Host(process.env.DECKWISE_E2E_WORKFLOW_HOST, data); await host.start();
   t.after(async () => { await host.stop(); await rm(dir, { recursive: true, force: true }); });
   const sessionId = (await host.call("session.create", { projectPath: workspace, mode: "agent" })).session.id;
-  await host.call("courseware.task.set", { sessionId, taskType: "plain", educationContext: { bodyPageLimit: 1 } });
+  await host.call("courseware.task.set", { sessionId, taskType: "plain", educationContext: { bodyPageLimit: 1 }, ...(scriptPages ? { scriptPages } : {}) });
   const workflow = new CoursewareChatWorkflow(() => host, () => sessionId, {}, {});
   workflow.reviewPresentation = async ({ sourceSha256, pages: reviewedPages }) => {
     assert.equal(sourceSha256, hash(await readFile(path)));
@@ -363,4 +363,20 @@ test('desktop course adoption catches unsupported native timing before teaching,
   assert.deepEqual(await readFile(f.args.path),bytes);
   const receipt = await f.workflow.execute(f.sessionId,'courseware_presentation_adopt',{...args,continueTeaching:false},()=>true);
   assert.equal(receipt.generated,true);
+});
+
+test("script-first PPT Master adopts exact supplied speech through real Main and Host and survives restart", { skip: !process.env.DECKWISE_E2E_WORKFLOW_HOST, timeout: 90000 }, async t => {
+  const scriptPages = [{ pageNumber: 1, segments: ["Hello!  1.25 kg.", "These are the original words."] }];
+  const f = await fixture(t, false, scriptPages);
+  const adopted = await f.workflow.execute(f.sessionId, "courseware_presentation_adopt", f.args, () => true);
+  const saved = await readNativeTeachingPackage(await readFile(adopted.path));
+  assert.deepEqual(saved.pages[0].actions.filter(action => action.type === "speech").map(action => action.text), scriptPages[0].segments);
+  assert.equal(saved.pages.length, 3, "Quiz and interaction pages are additional");
+  assert(shared.inspectCoursewareEnrichment(saved.enrichment, saved.pages).ready);
+  const host = await f.restart();
+  const restored = await host.call("courseware.task.get", { sessionId: f.sessionId });
+  assert.deepEqual(restored.task.scriptPages, scriptPages);
+  assert.equal(restored.task.generatedPath, adopted.path);
+  const lookup = await host.call("courseware.task.findDocument", { documentId: saved.documentId, principal: "a".repeat(64) });
+  assert.deepEqual(lookup.sessionIds, [f.sessionId]);
 });

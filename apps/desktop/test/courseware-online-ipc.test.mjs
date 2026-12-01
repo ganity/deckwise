@@ -98,7 +98,10 @@ async function register(f) {
     assertNoPendingOperation() { if (f.sourceBusy) throw new Error("COURSEWARE_ONLINE_SOURCE_BUSY"); }
     invalidate() { f.calls.push(["source.invalidate"]); }
   }
+  const links = await load("courseware-desktop-links", {});
+  f.links = links;
   const { registerCoursewareOnlineIpc } = await load("ipc/courseware-online-ipc", {
+    "../courseware-desktop-links": links,
     "@pi-desktop/shared": { IPC }, "../courseware-online-view": { CoursewareOnlineViewController: f.Controller },
     "../courseware-online-deployment": { coursewareOnlineDeployment: () => null },
     "../courseware-online-teaching": { CoursewareOnlineTeachingCoordinator: Teaching },
@@ -279,4 +282,17 @@ test("source capture accepts only an owned view selector from the Main frame and
   }
   f.sourceFailure = "private archive path and bearer credential";
   await assert.rejects(invoke({ viewId }), { message: "COURSEWARE_ONLINE_SOURCE_FAILED" });
+});
+
+test("desktop link IPC keeps pending requests and rejects foreign frames or injected selectors", async () => {
+  const f = setup(); await register(f);
+  f.links.queueDesktopCoursewareLink("deckwise://courseware/open?courseId=42&tenantId=1");
+  const pending = await f.handlers.get(IPC.invoke.coursewareDesktopPending)(f.event);
+  assert.equal(pending.courseId, 42);
+  for (const value of [{ id: pending.id }, "1", 0, -1, NaN]) {
+    await assert.rejects(f.handlers.get(IPC.invoke.coursewareDesktopResolve)(f.event, value), /INVALID_REQUEST/);
+  }
+  await assert.rejects(f.handlers.get(IPC.invoke.coursewareDesktopPending)({ ...f.event, senderFrame: {} }), /INVALID_REQUEST/);
+  await f.handlers.get(IPC.invoke.coursewareDesktopAcknowledge)(f.event, pending.id);
+  assert.equal(await f.handlers.get(IPC.invoke.coursewareDesktopPending)(f.event), null);
 });

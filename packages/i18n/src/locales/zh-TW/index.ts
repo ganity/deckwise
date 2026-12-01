@@ -53,6 +53,8 @@ export const zhTW = {
     "audioRequired": "请先生成完整讲解音频，再同步平台。",
     "unsupported": "课件中有无法完整转换的教学步骤，请先在预览中检查并修复。"
 },
+  coursewareDesktop: en.coursewareDesktop,
+  coursewareScript: en.coursewareScript,
   coursewareStory: {
     directHint: "從主題或教材開始設計課件。",
     plot: "故事內容",
@@ -490,6 +492,8 @@ export const zhTW = {
     placeholderHomeHint: "輸入 / 使用命令 · @ 引用檔案",
     placeholderShortcut: "Shift+Enter 換行 · 點擊發送提交",
     visualSettings: "設定圖庫",
+    settingSelected: "{{count}} selected",
+    addSettingSelected: "Add selected images",
     noSettingImages: "這個圖庫裡還沒有設定圖。",
     addFiles: "新增檔案等內容",
     filesAttached: "已將 {{count}} 項加入草稿",

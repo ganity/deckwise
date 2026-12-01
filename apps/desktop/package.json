@@ -45,8 +45,10 @@
     "dist:linux": "pnpm run prepare:ppt-master && pnpm run build:deps && pnpm run build:host-release && pnpm run bundle:runtime && pnpm run build:python-runtime && electron-vite build && electron-builder --linux --publish never"
   },
   "dependencies": {
+    "@napi-rs/canvas": "0.1.96",
     "electron-updater": "^6.8.9",
-    "json5": "2.2.3"
+    "json5": "2.2.3",
+    "sharp": "0.34.5"
   },
   "devDependencies": {
     "@earendil-works/pi-ai": "1.1.0",
@@ -98,6 +100,7 @@
     "afterSign": "./build/courseware-release.mjs",
     "afterAllArtifactBuild": "./build/courseware-release.mjs",
     "appId": "com.trainwise.deckwise",
+    "protocols": [{ "name": "DeckWise", "schemes": ["deckwise"] }],
     "productName": "DeckWise",
     "directories": {
       "output": "release"

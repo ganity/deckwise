@@ -13,7 +13,7 @@ export const COURSEWARE_WORKFLOW_TOOLS = [
 export type CoursewareWorkflowView = {
   workspace?: { root: string; projectsDirectory: string; scenePlanPath?: string };
   story?: import("./courseware-story.js").CoursewareStoryState | null;
-  task: { taskType: CoursewareTaskType; storyFirst?: boolean; educationContext?: CoursewareEducationContext;
+  task: { taskType: CoursewareTaskType; storyFirst?: boolean; scriptPages?: import("./courseware-script-generation.js").CoursewareScriptPage[]; educationContext?: CoursewareEducationContext;
     imported: boolean; generated: boolean; sourcePath?: string; canonicalProjectId?: string } | null;
   plan: CoursewareScenePlanSnapshot | null;
   compilation?: { planSha256: string; state: "running" | "failed" | "stopped"; message?: string };

@@ -15,7 +15,7 @@ function fixture() {
   const dependencies = { "@pi-desktop/shared": { IPC }, electron: { net: { fetch: async (url, init) => {
     calls.push({ url, init }); return new Response(png);
   } } }, "../public-https-fetch": { createPublicHttpsClient: () => ({ assertPublicUrl: async () => {} }) },
-    "../composer-paste": { saveComposerPasteFiles: async (dir, owner, files) => { saved.push({ dir, owner, files }); return files; } } };
+    "../composer-paste": { COMPOSER_MAX_FILES: 20, COMPOSER_MAX_TOTAL_BYTES: 128 * 1024 * 1024, saveComposerPasteFiles: async (dir, owner, files) => { saved.push({ dir, owner, files }); return files; } } };
   const exports = {};
   new Function("require", "exports", code)(id => dependencies[id], exports);
   const host = { call: async () => ({ session: { id: base.sessionId } }) };
@@ -24,7 +24,7 @@ function fixture() {
     visualSettings: async id => id === undefined ? [{ id: 1, name: "World", revision }] : rows,
     getCoursewarePrincipal: () => ({ assertCurrent() {} }),
   }, "/fixture", () => host);
-  return { call: (name, value) => handlers.get(name)("main", value), saved, calls, png, revise: () => revision++ };
+  return { rows, call: (name, value) => handlers.get(name)("main", value), saved, calls, png, revise: () => revision++ };
 }
 test("library selection archives the exact versioned image in the originating chat without forwarding credentials", async () => {
   const f = fixture();
@@ -43,4 +43,18 @@ test("stale catalog and foreign image IDs fail before a picture is fetched", asy
   await assert.rejects(f.call(IPC.invoke.visualSettingAttach, base), /library changed/);
   assert.equal(f.calls.length, 0);
   assert.equal(f.saved.length, 0);
+});
+
+test("multiple setting images attach as one batch; a failed selection saves nothing", async () => {
+  const f = fixture();
+  f.rows[0].images.push({ id: 8, name: "Side", fileUrl: "https://images.example.org/side" });
+  const { itemId, imageId, ...input } = base;
+  const selections = [{ itemId: 3, imageId: 7 }, { itemId: 3, imageId: 8 }];
+  await f.call(IPC.invoke.visualSettingAttach, { ...input, selections });
+  assert.equal(f.saved.length, 1);
+  assert.equal(f.saved[0].files.length, 2);
+  assert.match(f.saved[0].files[1].name, /_3_8_Lamp_Side/);
+  await assert.rejects(f.call(IPC.invoke.visualSettingAttach, { ...input, selections: [selections[0], selections[0]] }), /Invalid/);
+  await assert.rejects(f.call(IPC.invoke.visualSettingAttach, { ...input, selections: [selections[0], { itemId: 3, imageId: 99 }] }), /no longer/);
+  assert.equal(f.saved.length, 1);
 });

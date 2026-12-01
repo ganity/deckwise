@@ -1,4 +1,4 @@
-import { app, net, protocol, type Protocol } from "electron";
+import { app, net, protocol, type Protocol, type CustomScheme } from "electron";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -9,19 +9,15 @@ import { editorResourcePath } from "./editor-resource-path";
 
 export const EDITOR_HOST_SCHEME = "deckwise-editor";
 
-export function registerEditorHostScheme(): void {
-  protocol.registerSchemesAsPrivileged([
-    {
-      scheme: EDITOR_HOST_SCHEME,
-      privileges: {
-        standard: true,
-        secure: true,
-        supportFetchAPI: true,
-        corsEnabled: true,
-      },
-    },
-  ]);
-}
+export const editorHostScheme: CustomScheme = {
+  scheme: EDITOR_HOST_SCHEME,
+  privileges: {
+    standard: true,
+    secure: true,
+    supportFetchAPI: true,
+    corsEnabled: true,
+  },
+};
 
 const installedProtocols = new WeakSet<object>();
 

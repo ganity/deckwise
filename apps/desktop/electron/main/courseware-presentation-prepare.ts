@@ -44,9 +44,12 @@ export function presentationPageCounts(resolveModel: CandidateModelResolver, com
 
 /** Draft artifacts only: the existing export gate and Host adoption still own the PPTX. */
 export async function preparePresentation(input: {
-  workspace: string; args: Record<string, unknown>; bodyPageLimit?: number; checkCounts?(types: string[], prompts: {pageNumber: number; question: string}[]): Promise<void>; check(): void;
+  workspace: string; args: Record<string, unknown>; bodyPageLimit?: number; scriptBodyPageCount?: number; checkCounts?(types: string[], prompts: {pageNumber: number; question: string}[]): Promise<void>; check(): void;
 }) {
   const { args, check } = input;
+  if (input.scriptBodyPageCount !== undefined && Array.isArray(args.pages) && args.pages.filter(page =>
+    page?.teaching?.pageType === "slide" && !page.quiz && !page.teaching.question).length !== input.scriptBodyPageCount)
+    throw new Error(`Plan exactly ${input.scriptBodyPageCount} script body pages; Quiz and interaction pages are additional`);
   if (Object.keys(args).some(key => !["projectPath", "pages", "canvas"].includes(key)) ||
       typeof args.projectPath !== "string" || !isCoursewarePresentationPages(args.pages))
     throw new Error(`Invalid presentation preparation plan: ${coursewarePresentationIssues(args.pages).join("; ") || "expected projectPath, pages and canvas only"}. Repair these fields without replacing an interactive page with a Quiz.`);
